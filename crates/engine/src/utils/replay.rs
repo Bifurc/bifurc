@@ -668,7 +668,10 @@ mod tests {
         let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
         let key = rustls::pki_types::PrivateKeyDer::try_from(certified.signing_key.serialize_der()).unwrap();
         crate::utils::tls::install_crypto_provider();
-        let config = rustls::ServerConfig::builder()
+        let provider = std::sync::Arc::new(crate::utils::tls::crypto_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(vec![certified.cert.der().clone()], key)
             .unwrap();

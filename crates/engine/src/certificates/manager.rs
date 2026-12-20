@@ -91,7 +91,8 @@ pub fn identify_cert(pem: &str) -> Option<CertIdentity> {
     let (_, cert) = X509Certificate::from_der(&der).ok()?;
     Some(CertIdentity {
         fingerprint: format!("sha256:{}", hex::encode(Sha256::digest(&der))),
-        thumbprint_sha1: hex::encode_upper(Sha1::digest(&der)),
+        // sha1 0.11 is on digest 0.11 while sha2 is still on 0.10, so the trait is named per call.
+        thumbprint_sha1: hex::encode_upper(<Sha1 as sha1::Digest>::digest(&der)),
         subject: format_subject(cert.subject()),
     })
 }
