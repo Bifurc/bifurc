@@ -787,7 +787,7 @@ dependencies = [
  "tower-service",
  "url",
  "uuid",
- "windows 0.62.2",
+ "windows 0.101.0",
  "windows-sys 0.101.0",
  "winresource",
  "x509-parser",
