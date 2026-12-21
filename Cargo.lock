@@ -775,7 +775,7 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "sha1",
- "sha2 0.10.9",
+ "sha2 0.11.0",
  "tempfile",
  "time",
  "tokio",
@@ -10033,7 +10033,7 @@ name = "xtask"
 version = "0.7.1"
 dependencies = [
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.0",
 ]
 
 [[package]]

@@ -8,7 +8,7 @@ description = "Build tasks for the repository: `cargo xtask package`, `cargo xta
 publish = false
 
 [dependencies]
-sha2 = "0.10"
+sha2 = "0.11"
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [lints]
