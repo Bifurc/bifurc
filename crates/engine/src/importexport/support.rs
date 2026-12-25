@@ -3,6 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use serde::{
+    Deserialize, Deserializer,
+    de::{MapAccess, SeqAccess, Visitor},
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -44,7 +48,7 @@ pub fn parse_any(text: &str) -> Result<Value, String> {
 /// YAML text as a JSON value, with serde_yaml_ng's old rules: only `true`/`false` are booleans, a repeated key
 /// keeps the last value, and `<<` is an ordinary key.
 pub fn parse_yaml(text: &str) -> Result<Value, serde_saphyr::Error> {
-    use serde_saphyr::{Budget, DuplicateKeyPolicy, MergeKeyPolicy};
+    use serde_saphyr::{Budget, DuplicateKeyPolicy, MergeKeyPolicy, NonFiniteFloatPolicy};
     let mut options = serde_saphyr::Options::default();
     // The default budget (250k nodes, 1M events) refuses large real specs. Depth stays 64: deeper overflows the stack.
     let mut budget = Budget::default();
@@ -54,8 +58,88 @@ pub fn parse_yaml(text: &str) -> Result<Value, serde_saphyr::Error> {
     options.strict_booleans = true;
     options.duplicate_keys = DuplicateKeyPolicy::LastWins;
     options.merge_keys = MergeKeyPolicy::AsOrdinary;
-    options.reject_non_finite_typeless_float = false;
-    serde_saphyr::from_str_with_options(text, options)
+    options.non_finite_float_policy = NonFiniteFloatPolicy::AsString;
+    serde_saphyr::from_str_with_options::<YamlValue>(text, options).map(|value| value.0)
+}
+
+/// A JSON value read from YAML. serde_json's own `Value` refuses an integer beyond 64 bits, which would fail a whole
+/// spec over one `maximum: 18446744073709551616`; here it becomes the nearest float, as in JSON.
+struct YamlValue(Value);
+
+impl<'de> Deserialize<'de> for YamlValue {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(YamlVisitor)
+    }
+}
+
+struct YamlVisitor;
+
+impl<'de> Visitor<'de> for YamlVisitor {
+    type Value = YamlValue;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("any YAML value")
+    }
+
+    fn visit_bool<E>(self, v: bool) -> Result<YamlValue, E> {
+        Ok(YamlValue(v.into()))
+    }
+
+    fn visit_i64<E>(self, v: i64) -> Result<YamlValue, E> {
+        Ok(YamlValue(v.into()))
+    }
+
+    fn visit_u64<E>(self, v: u64) -> Result<YamlValue, E> {
+        Ok(YamlValue(v.into()))
+    }
+
+    fn visit_i128<E>(self, v: i128) -> Result<YamlValue, E> {
+        Ok(YamlValue((v as f64).into()))
+    }
+
+    fn visit_u128<E>(self, v: u128) -> Result<YamlValue, E> {
+        Ok(YamlValue((v as f64).into()))
+    }
+
+    fn visit_f64<E>(self, v: f64) -> Result<YamlValue, E> {
+        Ok(YamlValue(v.into()))
+    }
+
+    fn visit_str<E>(self, v: &str) -> Result<YamlValue, E> {
+        Ok(YamlValue(v.into()))
+    }
+
+    fn visit_string<E>(self, v: String) -> Result<YamlValue, E> {
+        Ok(YamlValue(v.into()))
+    }
+
+    fn visit_none<E>(self) -> Result<YamlValue, E> {
+        Ok(YamlValue(Value::Null))
+    }
+
+    fn visit_unit<E>(self) -> Result<YamlValue, E> {
+        Ok(YamlValue(Value::Null))
+    }
+
+    fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<YamlValue, D::Error> {
+        YamlValue::deserialize(deserializer)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<YamlValue, A::Error> {
+        let mut items = Vec::new();
+        while let Some(YamlValue(item)) = seq.next_element()? {
+            items.push(item);
+        }
+        Ok(YamlValue(Value::Array(items)))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<YamlValue, A::Error> {
+        let mut entries = serde_json::Map::new();
+        while let Some((key, YamlValue(value))) = map.next_entry::<String, _>()? {
+            entries.insert(key, value);
+        }
+        Ok(YamlValue(Value::Object(entries)))
+    }
 }
 
 /// `JSON.stringify(value, null, 2)`.
@@ -380,6 +464,11 @@ mod tests {
         assert_eq!(y("t: |\n  l1\n  l2\nf: >-\n  a\n  b\n"), json!({"t": "l1\nl2\n", "f": "a b"}));
         assert_eq!(y("a: 1\na: 2\n"), json!({"a": 2}));
         assert_eq!(y("a: 9223372036854775807\nb: 18446744073709551615\n"), json!({"a": i64::MAX, "b": u64::MAX}));
+        // Beyond 64 bits an integer is the nearest float, instead of failing the whole file.
+        assert_eq!(
+            y("a: 18446744073709551616\nb: [-9223372036854775809]\n"),
+            json!({"a": 18446744073709551616.0, "b": [-9223372036854775809.0]})
+        );
         // JSON has no infinity or NaN: serde_yaml_ng gave null here, the new parser keeps the text.
         assert_eq!(y("a: .inf\nb: .nan\n"), json!({"a": ".inf", "b": ".nan"}));
         assert_eq!(y(""), Value::Null);

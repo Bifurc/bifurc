@@ -16,7 +16,7 @@ png = "0.18"
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 # No GTK: Linux uses ksni below, and tray-icon is only built on Windows and macOS.
-tray-icon = { version = "0.24", default-features = false }
+tray-icon = { version = "0.28", default-features = false }
 
 # Pure Rust (zbus), no GTK; the blocking API on async-io needs no tokio.
 [target.'cfg(target_os = "linux")'.dependencies]
