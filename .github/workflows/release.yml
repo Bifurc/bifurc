@@ -151,7 +151,9 @@ jobs:
           TAG: v${{ inputs.version }}
         working-directory: release/desktop
         run: |
-          mapfile -t files < "$RUNNER_TEMP/upload.txt"
+          # No mapfile: macOS's own bash is 3.2.
+          files=()
+          while IFS= read -r file; do files+=("$file"); done < "$RUNNER_TEMP/upload.txt"
           gh release upload "$TAG" "${files[@]}" "SHA256SUMS-$RUNNER_OS.txt" --clobber --repo "$GITHUB_REPOSITORY"
 
   checksums:
