@@ -250,7 +250,8 @@ pub fn generate_random(key: &str) -> String {
         "random.phone" => format!("+1-{}-{}-{}", rand_int(200, 999), rand_int(200, 999), rand_int(1000, 9999)),
         "random.avatar" => format!("https://i.pravatar.cc/150?u={}", hex_str(8)),
         "random.int" => rand_int(0, 9999).to_string(),
-        "random.float" => format!("{:.4}", rand::rng().random::<f64>()),
+        // Four digits drawn directly: rounding a float now and then gave `1.0000`.
+        "random.float" => format!("0.{:04}", rand_int(0, 9999)),
         "random.boolean" => (if rand::rng().random::<f64>() < 0.5 { "true" } else { "false" }).to_string(),
         "random.price" => format!("{}.{:02}", rand_int(1, 999), rand_int(0, 99)),
         "random.uuid" => {
