@@ -378,10 +378,20 @@ fn manifest(ctx: &Ctx, file: &str, values: &[(&str, &str)]) -> Result<String> {
 
 /// The SHA-256 of a file, in lowercase hex: what a manifest pins its download to.
 fn sha256_of(path: &Path) -> Result<String> {
+    use std::io::Read;
+
     use sha2::{Digest, Sha256};
     let mut file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut hasher = Sha256::new();
-    std::io::copy(&mut file, &mut hasher).map_err(|e| format!("{}: {e}", path.display()))?;
+    // sha2 0.11 hashers no longer implement `io::Write`, so the file is fed in by hand.
+    let mut buf = vec![0u8; 1024 * 1024];
+    loop {
+        let read = file.read(&mut buf).map_err(|e| format!("{}: {e}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
     Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
