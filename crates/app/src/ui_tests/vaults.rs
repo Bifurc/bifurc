@@ -3,8 +3,17 @@
 
 use serde_json::json;
 
-use super::{open_empty, open_populated};
+use super::{fixtures, open_empty};
 use crate::shell::Screen;
+use crate::test_support::Ui;
+
+/// The populated window with two vaults an older version left.
+fn open_with_old_vaults(cx: &mut gpui_kit::TestAppContext) -> Ui {
+    Ui::open(cx, |fake| {
+        fixtures::populated(fake);
+        fixtures::old_vaults(fake);
+    })
+}
 
 #[gpui_kit::test]
 fn without_old_vaults_the_sidebar_has_no_vaults_entry(cx: &mut gpui_kit::TestAppContext) {
@@ -18,7 +27,7 @@ fn without_old_vaults_the_sidebar_has_no_vaults_entry(cx: &mut gpui_kit::TestApp
 
 #[gpui_kit::test]
 fn old_vaults_are_listed_with_a_notice_and_their_secret_names(cx: &mut gpui_kit::TestAppContext) {
-    let mut ui = open_populated(cx);
+    let mut ui = open_with_old_vaults(cx);
     ui.show(Screen::Vaults);
     assert!(ui.has("vaults-removed"));
     assert!(ui.has("vault-vt1") && ui.has("vault-vt3"));
@@ -31,7 +40,7 @@ fn old_vaults_are_listed_with_a_notice_and_their_secret_names(cx: &mut gpui_kit:
 
 #[gpui_kit::test]
 fn a_local_vault_is_exported_with_its_passphrase_to_the_file_picked(cx: &mut gpui_kit::TestAppContext) {
-    let mut ui = open_populated(cx);
+    let mut ui = open_with_old_vaults(cx);
     ui.fake.reply(
         "vault.export",
         json!({"id": "vt1", "name": "Prod", "kind": "local", "count": 2,
@@ -53,7 +62,7 @@ fn a_local_vault_is_exported_with_its_passphrase_to_the_file_picked(cx: &mut gpu
 
 #[gpui_kit::test]
 fn a_linked_vault_exports_its_source_without_a_passphrase(cx: &mut gpui_kit::TestAppContext) {
-    let mut ui = open_populated(cx);
+    let mut ui = open_with_old_vaults(cx);
     ui.fake.reply(
         "vault.export",
         json!({"id": "vt3", "name": "Team", "kind": "linked", "count": 0,
@@ -73,7 +82,7 @@ fn a_linked_vault_exports_its_source_without_a_passphrase(cx: &mut gpui_kit::Tes
 
 #[gpui_kit::test]
 fn deleting_an_old_vault_asks_first(cx: &mut gpui_kit::TestAppContext) {
-    let mut ui = open_populated(cx);
+    let mut ui = open_with_old_vaults(cx);
     ui.fake.reply("vault.delete", json!({"ok": true}));
     ui.show(Screen::Vaults);
     ui.fake.forget_calls();

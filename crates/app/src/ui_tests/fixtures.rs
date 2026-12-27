@@ -129,7 +129,11 @@ pub fn populated(fake: &FakeEngine) {
         {"commitHash": "aaa111", "ts": 1, "action": "create", "entity": "requests", "entityName": "Ping", "message": "Add Ping", "actor": "me", "changedFields": ["name"]},
         {"commitHash": "bbb222", "ts": 2, "action": "update", "entity": "mocks", "entityName": "Users mock", "message": "Edit mock", "actor": "me", "changedFields": []},
     ]}));
-    // Vaults an older version left: what the Old vaults screen shows.
+}
+
+/// Vaults an older version left: what the Old vaults screen shows. Kept out of [`populated`], because their
+/// one-time notice sits over the window's top corner, where other screens keep their buttons.
+pub fn old_vaults(fake: &FakeEngine) {
     fake.reply("vault.list", json!([
         {"id": "vt1", "name": "Prod", "kind": "local", "provider": "local", "secrets": ["API_KEY", "DB_PASS"],
          "path": "/data/vaults/w1/vt1.json"},
