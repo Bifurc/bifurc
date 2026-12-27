@@ -91,8 +91,8 @@ pub fn populated(fake: &FakeEngine) {
         "devservice.list",
         json!({"services": [
             {"name": "api", "cmd": "npm run api", "port": 3000, "env": {"A": "1"}, "state": "running", "pid": 21, "listening": true},
-            {"name": "db", "cmd": "pg start", "vault": "Locked", "state": "stopped"},
-            {"name": "web", "cmd": "npm run dev", "port": 5173, "vault": "Prod", "state": "stopped"},
+            {"name": "db", "cmd": "pg start", "state": "stopped"},
+            {"name": "web", "cmd": "npm run dev", "port": 5173, "state": "stopped"},
             {"name": "worker", "cmd": "node worker.js", "state": "crashed", "exitCode": 2},
         ]}),
     );
@@ -129,21 +129,11 @@ pub fn populated(fake: &FakeEngine) {
         {"commitHash": "aaa111", "ts": 1, "action": "create", "entity": "requests", "entityName": "Ping", "message": "Add Ping", "actor": "me", "changedFields": ["name"]},
         {"commitHash": "bbb222", "ts": 2, "action": "update", "entity": "mocks", "entityName": "Users mock", "message": "Edit mock", "actor": "me", "changedFields": []},
     ]}));
+    // Vaults an older version left: what the Old vaults screen shows.
     fake.reply("vault.list", json!([
-        {"id": "vt1", "name": "Prod", "provider": "local", "state": "unsealed", "secrets": ["API_KEY", "DB_PASS"], "path": null, "approved": true},
-        {"id": "vt2", "name": "Locked", "provider": "local", "state": "sealed", "secrets": [], "path": null, "approved": true},
-        {"id": "vt3", "name": "Team", "provider": "aws", "providerLabel": "AWS Secrets Manager", "state": "sealed",
-         "secrets": ["STRIPE"], "path": "vaults/vt3.json", "approved": true, "settings": {"secretId": "prod/app", "region": "eu-west-1"}, "hasCredential": false},
-        {"id": "vt4", "name": "Pulled", "provider": "aws", "providerLabel": "AWS Secrets Manager", "state": "sealed",
-         "secrets": ["DB"], "path": "vaults/vt4.json", "approved": false, "settings": {"secretId": "prod/db", "region": "us-east-1"}, "hasCredential": false},
+        {"id": "vt1", "name": "Prod", "kind": "local", "provider": "local", "secrets": ["API_KEY", "DB_PASS"],
+         "path": "/data/vaults/w1/vt1.json"},
+        {"id": "vt3", "name": "Team", "kind": "linked", "provider": "aws", "providerLabel": "AWS Secrets Manager",
+         "secrets": ["STRIPE"], "path": "vaults/vt3.json", "settings": {"secretId": "prod/app", "region": "eu-west-1"}},
     ]));
-    fake.reply("vault.providers", json!([
-        {"id": "local", "label": "This device", "installed": true, "fields": [], "credential": null},
-        {"id": "aws", "label": "AWS Secrets Manager", "program": "aws", "installed": true, "installUrl": "https://aws",
-         "fields": [{"key": "secretId", "required": true}, {"key": "region", "required": false},
-                    {"key": "profile", "required": false}], "credential": null},
-        {"id": "bitwarden", "label": "Bitwarden Secrets Manager", "program": "bws", "installed": false, "installUrl": "https://bw",
-         "fields": [{"key": "serverUrl", "required": false}], "credential": {"env": "BWS_ACCESS_TOKEN", "required": true}},
-    ]));
-    fake.reply("vault.test", json!({"names": ["STRIPE", "DB_URL"]}));
 }

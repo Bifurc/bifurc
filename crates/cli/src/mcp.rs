@@ -422,14 +422,14 @@ mod tests {
             ("entity.create", Ok(json!({"id": "n1", "entity": {"id": "n1"}}))),
             ("entity.update", Ok(json!({"ok": true}))),
         ]);
-        let argv = ["requests", "create", "--type", "mcp", "npx -y my-server", "-H", "API_KEY: {{vault.key}}"];
+        let argv = ["requests", "create", "--type", "mcp", "npx -y my-server", "-H", "API_KEY: {{api_key}}"];
         let (out, calls) = run(&argv, answers.clone(), |c| requests(c, sub(&argv)));
         assert_eq!(out.unwrap(), "Saved mcp request n1");
         assert_eq!(
             payloads(&calls, "entity.create"),
             [json!({"kind": "mcpRequests", "workspaceId": "w1", "entity": {
                 "name": "MCP npx -y my-server", "transport": "stdio", "url": "npx -y my-server",
-                "headers": {"API_KEY": "{{vault.key}}"}}})]
+                "headers": {"API_KEY": "{{api_key}}"}}})]
         );
 
         // Changing the address changes the transport with it, unless one is named.

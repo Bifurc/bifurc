@@ -36,7 +36,7 @@ use tokio_tungstenite::{
 use super::{
     handler::match_proxy_rule,
     response::{LiveLog, log_body},
-    routing::{Exchange, finished_entry, handle_proxy_routing, mask_secrets},
+    routing::{Exchange, finished_entry, handle_proxy_routing},
     server::{self, Shared, base_entry},
     websocket::{logged, relay_proxied},
     wire::{Prefixed, ResponseBody, raw_header, read_head},
@@ -266,7 +266,7 @@ pub(crate) fn end_session(session: &str) {
 fn finish(mirror: Mirror, body: &[u8]) {
     let base = &mirror.base;
     let duration = now_ms() - base.ts;
-    let mut entry = match mirror.opened {
+    let entry = match mirror.opened {
         Some((status, headers)) => {
             let headers = strip_content_encoding(&headers);
             let mut entry =
@@ -277,7 +277,6 @@ fn finish(mirror: Mirror, body: &[u8]) {
         // It failed before an answer: no status, as with a dropped connection.
         None => RequestLogEntry { via: "error".to_string(), duration_ms: Some(duration), ..base.clone() },
     };
-    mask_secrets(&mut entry);
     emit_log(&entry);
 }
 

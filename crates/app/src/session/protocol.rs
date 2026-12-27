@@ -101,7 +101,6 @@ const SOAP_FIELDS: &[FieldSpec] = &[
 
 const WEBHOOK_FIELDS: &[FieldSpec] = &[
     field("url", "session.protocol.webhook_url", "session.protocol.webhook_url_placeholder", FieldKind::Line),
-    field("vault", "session.protocol.vault", "session.protocol.vault_placeholder", FieldKind::Line),
     field("secretName", "session.protocol.secret", "session.protocol.secret_placeholder", FieldKind::Line),
     field(
         "signatureHeader",

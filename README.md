@@ -65,9 +65,11 @@ gh attestation verify <file> --repo Bifurc/bifurc
   environments, scripts, flows and load tests.
 - **Git-backed workspaces:** mappings, rules, requests, mocks and environments are files with history. Publish to a
   GitHub repo you own and import it elsewhere.
-- **Vaults (beta):** passphrase-encrypted secrets that stay on one device. Vaults are unstable and still under
-  development.
 - **CLI and MCP server:** the same verbs as the app, with exit codes, for scripts, CI and AI agents.
+
+> **Vaults were removed.** Keep secrets as environment variables (`bifurc env set dev TOKEN=…`, used as
+> `{{TOKEN}}`), or in your secret manager and run your app through its own CLI (`op run`, `doppler run`, …). A vault
+> an older version left can still be exported: **Old vaults** in the app, or `bifurc vault export <vault>`.
 
 ### CLI and MCP quick start
 
@@ -146,8 +148,7 @@ Bifurc is free and maintained by one person. If it saves you time:
 
 ## Contributing, security, license
 
-- **Contributing:** read [CONTRIBUTING.md](CONTRIBUTING.md). Contributions need a signed [CLA](CLA.md). Vaults are in beta, so please
-  don't open feature PRs for them yet.
+- **Contributing:** read [CONTRIBUTING.md](CONTRIBUTING.md). Contributions need a signed [CLA](CLA.md).
 - **Security:** report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
 - **License:** [GNU Affero General Public License 3.0 or later](LICENSE), with an attribution term. In plain words:
   - Anyone, people and companies alike, may use Bifurc for free, change it and share it.

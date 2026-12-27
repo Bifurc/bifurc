@@ -28,196 +28,156 @@ impl Engine {
     }
 }
 
-fn session(id: &str, client: &str) -> Option<SessionIdentity> {
-    Some(SessionIdentity { session_id: id.into(), client_name: Some(client.into()), ..Default::default() })
+fn session(client: &str, terminal: bool) -> Option<SessionIdentity> {
+    Some(SessionIdentity {
+        session_id: "s1".into(),
+        client_name: Some(client.into()),
+        client_info: terminal.then(|| json!({ "terminal": "yes" })),
+        ..Default::default()
+    })
 }
 
 const PASS: &str = "correct horse battery";
-
-#[tokio::test]
-async fn a_vault_resolves_in_text_but_its_values_never_reach_a_client() {
-    let root = scratch_data_root();
-    let (ws, engine) = (root.ws_id, Engine::new());
-
-    let created =
-        engine.call("vault.create", json!({ "workspaceId": ws, "name": "api_keys", "passphrase": PASS })).await;
-    let id = created["id"].as_str().unwrap().to_string();
-    assert_eq!(created["state"], "unsealed");
-    engine
-        .call("vault.setSecret", json!({ "workspaceId": ws, "id": id, "name": "STRIPE", "value": "sk_live_123456" }))
-        .await;
-
-    let listed = engine.call("vault.list", json!({ "workspaceId": ws })).await;
-    assert_eq!(listed[0]["secrets"], json!(["STRIPE"]));
-    assert!(!listed.to_string().contains("sk_live_123456"));
-    // On this device only, outside the workspace's repository, and sealed there.
-    assert_eq!(listed[0]["provider"], "local");
-    assert_eq!(listed[0]["path"], Value::Null);
-    assert!(!crate::workspace::fs::entity_dir(ws, "vaults").join(format!("{id}.json")).exists());
-    let on_disk = std::fs::read_to_string(device_dir(ws).join(format!("{id}.json"))).unwrap();
-    assert!(!on_disk.contains("sk_live_123456"));
-
-    let env = load_merged_environment(ws);
-    assert_eq!(resolve_vars("Bearer {{api_keys.STRIPE}}", env.as_ref()), "Bearer sk_live_123456");
-    assert_eq!(resolve_vars("{{api_keys.MISSING}} {{nope.X}}", env.as_ref()), "{{api_keys.MISSING}} {{nope.X}}");
-    // The proxies' environment names no workspace, so mocks and rules never serve a secret.
-    let proxy_env = json!({ "variables": [] });
-    assert_eq!(resolve_vars("{{api_keys.STRIPE}}", Some(&proxy_env)), "{{api_keys.STRIPE}}");
-
-    let redactor = Redactor::for_workspace(ws).expect("a ready vault");
-    assert_eq!(redactor.text("token sk_live_123456!"), "token {{api_keys.STRIPE}}!");
-
-    engine.call("vault.seal", json!({ "workspaceId": ws, "id": id })).await;
-    assert_eq!(resolve_vars("{{api_keys.STRIPE}}", env.as_ref()), "{{api_keys.STRIPE}}");
-    assert!(Redactor::for_workspace(ws).is_none());
-}
-
-#[tokio::test]
-async fn unsealing_needs_the_passphrase_and_names_are_checked() {
-    let root = scratch_data_root();
-    let (ws, engine) = (root.ws_id, Engine::new());
-    let created = engine.call("vault.create", json!({ "workspaceId": ws, "name": "keys", "passphrase": PASS })).await;
-    let id = created["id"].as_str().unwrap().to_string();
-    engine.call("vault.seal", json!({ "workspaceId": ws, "id": id })).await;
-
-    let wrong =
-        engine.try_as(None, "vault.unseal", json!({ "workspaceId": ws, "id": id, "passphrase": "not the one" })).await;
-    assert_eq!(wrong.unwrap_err().code, ErrorCode::Forbidden);
-    let unsealed = engine.call("vault.unseal", json!({ "workspaceId": ws, "id": id, "passphrase": PASS })).await;
-    assert_eq!(unsealed["state"], "unsealed");
-
-    for (action, payload) in [
-        ("vault.create", json!({ "workspaceId": ws, "name": "has space", "passphrase": PASS })),
-        ("vault.create", json!({ "workspaceId": ws, "name": "random", "passphrase": PASS })),
-        ("vault.create", json!({ "workspaceId": ws, "name": "KEYS", "passphrase": PASS })),
-        ("vault.create", json!({ "workspaceId": ws, "name": "short", "passphrase": "abc" })),
-        ("vault.setSecret", json!({ "workspaceId": ws, "id": id, "name": "bad-name", "value": "v" })),
-    ] {
-        assert!(engine.try_as(None, action, payload.clone()).await.is_err(), "{action} {payload}");
-    }
-}
-
-#[tokio::test]
-async fn only_the_cli_reads_the_secrets_and_only_of_an_unsealed_vault() {
-    let root = scratch_data_root();
-    let (ws, engine) = (root.ws_id, Engine::new());
-    let created = engine.call("vault.create", json!({ "workspaceId": ws, "name": "keys", "passphrase": PASS })).await;
-    let id = created["id"].as_str().unwrap().to_string();
-    engine
-        .call("vault.setSecret", json!({ "workspaceId": ws, "id": id, "name": "TOKEN", "value": "t0ken-value" }))
-        .await;
-    engine.call("vault.seal", json!({ "workspaceId": ws, "id": id })).await;
-
-    let secrets = json!({ "workspaceId": ws, "id": id });
-    let sealed = engine.try_as(session("cli1", "cli"), "vault.secrets", secrets.clone()).await.unwrap_err();
-    assert_eq!(sealed.code, ErrorCode::Forbidden);
-    assert_eq!(sealed.details.unwrap()["reason"], "vault_sealed");
-
-    engine.call("vault.unseal", json!({ "workspaceId": ws, "id": id, "passphrase": PASS })).await;
-    let ui = engine.try_as(session("ui", "desktop-ui"), "vault.secrets", secrets.clone()).await;
-    assert_eq!(ui.unwrap_err().code, ErrorCode::Forbidden);
-
-    // Once unsealed it is read without a passphrase, by any CLI session, until it is sealed again.
-    for cli in ["cli1", "cli2"] {
-        let out = engine.try_as(session(cli, "cli"), "vault.secrets", secrets.clone()).await.unwrap();
-        assert_eq!(out["secrets"], json!({ "TOKEN": "t0ken-value" }));
-        assert_eq!(out["name"], "keys");
-    }
-    let listed = engine.call("vault.list", json!({ "workspaceId": ws })).await;
-    assert_eq!(listed[0]["state"], "unsealed");
-    assert!(listed[0].get("openedBy").is_none());
-
-    engine.call("vault.seal", json!({ "workspaceId": ws, "id": id })).await;
-    assert!(engine.try_as(session("cli1", "cli"), "vault.secrets", secrets).await.is_err());
-}
-
-#[tokio::test]
-async fn wrong_passphrases_are_throttled_and_short_secrets_refused() {
-    let root = scratch_data_root();
-    let (ws, engine) = (root.ws_id, Engine::new());
-    let created = engine.call("vault.create", json!({ "workspaceId": ws, "name": "keys", "passphrase": PASS })).await;
-    let id = created["id"].as_str().unwrap().to_string();
-    let short = engine
-        .try_as(None, "vault.setSecret", json!({ "workspaceId": ws, "id": id, "name": "PIN", "value": "1234" }))
-        .await;
-    assert_eq!(short.unwrap_err().code, ErrorCode::BadRequest);
-    engine.call("vault.seal", json!({ "workspaceId": ws, "id": id })).await;
-    let try_pass = |p: &str| json!({ "workspaceId": ws, "id": id, "passphrase": p });
-    for _ in 0..3 {
-        assert!(engine.try_as(None, "vault.unseal", try_pass("not the passphrase")).await.is_err());
-    }
-    let throttled = engine.try_as(None, "vault.unseal", try_pass(PASS)).await.unwrap_err();
-    assert_eq!(throttled.details.unwrap()["reason"], "throttled", "even the right passphrase waits");
-}
-
-#[tokio::test]
-async fn changing_the_passphrase_keeps_the_secrets() {
-    let root = scratch_data_root();
-    let (ws, engine) = (root.ws_id, Engine::new());
-    let created = engine.call("vault.create", json!({ "workspaceId": ws, "name": "keys", "passphrase": PASS })).await;
-    let id = created["id"].as_str().unwrap().to_string();
-    engine.call("vault.setSecret", json!({ "workspaceId": ws, "id": id, "name": "A", "value": "value-of-a" })).await;
-    engine
-        .call(
-            "vault.changePassphrase",
-            json!({ "workspaceId": ws, "id": id, "passphrase": PASS, "newPassphrase": "a new passphrase" }),
-        )
-        .await;
-    engine.call("vault.seal", json!({ "workspaceId": ws, "id": id })).await;
-    assert!(
-        engine.try_as(None, "vault.unseal", json!({ "workspaceId": ws, "id": id, "passphrase": PASS })).await.is_err()
-    );
-    engine.call("vault.unseal", json!({ "workspaceId": ws, "id": id, "passphrase": "a new passphrase" })).await;
-    let env = load_merged_environment(ws);
-    assert_eq!(resolve_vars("{{keys.A}}", env.as_ref()), "value-of-a");
-}
-
-#[tokio::test]
-async fn a_request_is_sent_with_the_secret_but_echoed_and_returned_without_it() {
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
-
-    use crate::rest::pipeline::{PipelineScripts, run_request_pipeline};
-
-    let root = scratch_data_root();
-    let (ws, engine) = (root.ws_id, Engine::new());
-    let created = engine.call("vault.create", json!({ "workspaceId": ws, "name": "keys", "passphrase": PASS })).await;
-    let id = created["id"].as_str().unwrap().to_string();
-    engine
-        .call("vault.setSecret", json!({ "workspaceId": ws, "id": id, "name": "TOKEN", "value": "t0ken-value-123" }))
-        .await;
-
-    let request = json!({ "method": "GET", "url": "http://h/{{keys.TOKEN}}", "headers": { "authorization": "Bearer {{keys.TOKEN}}" }, "body": "" });
-    let sent = std::sync::Arc::new(parking_lot::Mutex::new(Value::Null));
-    let seen = sent.clone();
-    let scripts = PipelineScripts { pre: None, post: None, test: Some("console.log('token is ' + 'x');".into()) };
-    let out = run_request_pipeline(ws, &request, &scripts, move |wire| async move {
-        *seen.lock() = wire;
-        // The server echoes the secret back, in the body and encoded in a header.
-        Ok(json!({ "status": 200, "headers": { "x-echo": STANDARD.encode("t0ken-value-123") }, "body": STANDARD.encode("you sent t0ken-value-123") }))
-    })
-    .await
-    .unwrap();
-
-    let wire = sent.lock().clone();
-    assert_eq!(wire["url"], "http://h/t0ken-value-123");
-    assert_eq!(wire["headers"]["authorization"], "Bearer t0ken-value-123");
-    assert_eq!(out["request"]["url"], "http://h/{{keys.TOKEN}}");
-    assert_eq!(out["request"]["headers"]["authorization"], "Bearer {{keys.TOKEN}}");
-    assert!(!out.to_string().contains("t0ken-value-123"));
-    let body = STANDARD.decode(out["response"]["body"].as_str().unwrap()).unwrap();
-    assert_eq!(String::from_utf8(body).unwrap(), "you sent {{keys.TOKEN}}");
-    assert_eq!(out["response"]["headers"]["x-echo"], "{{keys.TOKEN}}");
-}
 
 fn device_dir(ws: &str) -> std::path::PathBuf {
     crate::workspace::paths::data_dir().join("vaults").join(ws)
 }
 
+/// A local vault as an older version left it on this device.
+fn left_local(ws: &str, id: &str, name: &str, secrets: &[(&str, &str)]) {
+    let (mut vault, key) = store::VaultFile::create(id.into(), name, PASS, 7).unwrap();
+    for (secret, value) in secrets {
+        vault.set_secret(&key, secret, value).unwrap();
+    }
+    std::fs::create_dir_all(device_dir(ws)).unwrap();
+    store::save(ws, &vault).unwrap();
+}
+
+/// A linked vault as an older version left it: its synced file and this device's link to it.
+fn left_linked(ws: &str, id: &str) -> std::path::PathBuf {
+    let file = crate::workspace::fs::entity_dir(ws, "vaults").join(format!("{id}.json"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let vault = json!({ "id": id, "name": "stripe", "version": 1, "createdAt": 3, "provider": "1password",
+        "settings": { "item": "Stripe", "vault": "Dev" } });
+    std::fs::write(&file, vault.to_string()).unwrap();
+    std::fs::create_dir_all(device_dir(ws)).unwrap();
+    std::fs::write(device_dir(ws).join(format!("{id}.link.json")), json!({ "names": ["STRIPE_KEY"] }).to_string())
+        .unwrap();
+    file
+}
+
 #[tokio::test]
-async fn a_vault_kept_in_the_repository_moves_to_this_device_and_says_so() {
+async fn a_local_vault_left_behind_is_listed_without_values_and_no_longer_resolves() {
     let root = scratch_data_root();
     let (ws, engine) = (root.ws_id, Engine::new());
-    // What an older version wrote: a sealed vault in the workspace's repository.
+    left_local(ws, "v1", "api_keys", &[("STRIPE", "sk_live_123456")]);
+
+    let listed = engine.call("vault.list", json!({ "workspaceId": ws })).await;
+    assert_eq!(listed[0]["name"], "api_keys");
+    assert_eq!(listed[0]["kind"], "local");
+    assert_eq!(listed[0]["secrets"], json!(["STRIPE"]));
+    assert!(listed[0]["path"].as_str().unwrap().ends_with("v1.json"));
+    assert!(!listed.to_string().contains("sk_live_123456"));
+
+    // Requests no longer read a vault: the reference is sent as written.
+    let env = load_merged_environment(ws);
+    assert_eq!(resolve_vars("Bearer {{api_keys.STRIPE}}", env.as_ref()), "Bearer {{api_keys.STRIPE}}");
+}
+
+#[tokio::test]
+async fn a_person_exports_a_local_vault_with_its_passphrase() {
+    let root = scratch_data_root();
+    let (ws, engine) = (root.ws_id, Engine::new());
+    left_local(ws, "v1", "api_keys", &[("STRIPE", "sk_live_123456"), ("NOTE", "two\nlines \"quoted\"")]);
+    let export = |passphrase: &str, format: &str| {
+        json!({ "workspaceId": ws, "id": "v1", "passphrase": passphrase,
+        "format": format })
+    };
+
+    // An agent (MCP, or the command line on a pipe) may not.
+    for who in [session("mcp", false), session("cli", false)] {
+        let refused = engine.try_as(who, "vault.export", export(PASS, "env")).await.unwrap_err();
+        assert_eq!(refused.details.unwrap()["reason"], "vault_needs_person");
+    }
+    let wrong = engine.try_as(session("desktop-ui", false), "vault.export", export("wrong one", "env")).await;
+    assert_eq!(wrong.unwrap_err().code, ErrorCode::Forbidden);
+
+    let text = engine.try_as(session("cli", true), "vault.export", export(PASS, "env")).await.unwrap();
+    assert_eq!(text["count"], 2);
+    let text = text["text"].as_str().unwrap();
+    assert!(text.contains("STRIPE=\"sk_live_123456\"\n"), "{text}");
+    assert!(text.contains(r#"NOTE="two\nlines \"quoted\"""#), "{text}");
+
+    let json = engine.try_as(session("cli", true), "vault.export", export(PASS, "json")).await.unwrap();
+    let doc: Value = serde_json::from_str(json["text"].as_str().unwrap()).unwrap();
+    assert_eq!(doc["secrets"]["NOTE"], "two\nlines \"quoted\"");
+
+    // To a file the person chose: only its owner reads it.
+    let out = root.dir.path().join("api_keys.env");
+    let mut to_file = export(PASS, "env");
+    to_file["path"] = json!(out.to_string_lossy());
+    let written = engine.try_as(session("desktop-ui", false), "vault.export", to_file).await.unwrap();
+    assert!(written.get("text").is_none(), "the values go to the file only");
+    assert!(std::fs::read_to_string(&out).unwrap().contains("sk_live_123456"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&out).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let mut relative = export(PASS, "env");
+    relative["path"] = json!("api_keys.env");
+    assert!(engine.try_as(session("desktop-ui", false), "vault.export", relative).await.is_err());
+}
+
+#[tokio::test]
+async fn wrong_passphrases_are_throttled() {
+    let root = scratch_data_root();
+    let (ws, engine) = (root.ws_id, Engine::new());
+    left_local(ws, "v1", "keys", &[("A", "value-a")]);
+    let wrong = json!({ "workspaceId": ws, "id": "v1", "passphrase": "not it at all" });
+    for _ in 0..FREE_ATTEMPTS {
+        let error = engine.try_as(None, "vault.export", wrong.clone()).await.unwrap_err();
+        assert_ne!(error.details.as_ref().map(|d| d["reason"].clone()), Some(json!("throttled")));
+    }
+    let throttled = engine.try_as(None, "vault.export", wrong).await.unwrap_err();
+    assert_eq!(throttled.details.unwrap()["reason"], "throttled");
+}
+
+#[tokio::test]
+async fn a_linked_vault_left_behind_exports_its_source_and_deletes_with_its_link() {
+    let root = scratch_data_root();
+    let (ws, engine) = (root.ws_id, Engine::new());
+    let file = left_linked(ws, "v2");
+
+    let listed = engine.call("vault.list", json!({ "workspaceId": ws })).await;
+    assert_eq!(listed[0]["kind"], "linked");
+    assert_eq!(listed[0]["providerLabel"], "1Password");
+    assert_eq!(listed[0]["settings"]["item"], "Stripe");
+    assert_eq!(listed[0]["secrets"], json!(["STRIPE_KEY"]));
+
+    let export = json!({ "workspaceId": ws, "id": "v2", "format": "json" });
+    let out = engine.try_as(session("cli", true), "vault.export", export).await.unwrap();
+    let doc: Value = serde_json::from_str(out["text"].as_str().unwrap()).unwrap();
+    assert_eq!(doc["provider"], "1password");
+    assert_eq!(doc["settings"], json!({ "item": "Stripe", "vault": "Dev" }));
+    let env = json!({ "workspaceId": ws, "id": "v2" });
+    let text = engine.try_as(session("cli", true), "vault.export", env).await.unwrap();
+    assert!(text["text"].as_str().unwrap().contains("from 1Password"));
+
+    let delete = json!({ "workspaceId": ws, "id": "v2" });
+    assert!(engine.try_as(session("mcp", false), "vault.delete", delete.clone()).await.is_err());
+    assert!(file.exists(), "an agent deletes nothing");
+    engine.try_as(session("desktop-ui", false), "vault.delete", delete).await.unwrap();
+    assert!(!file.exists());
+    assert!(!device_dir(ws).join("v2.link.json").exists());
+    assert_eq!(engine.call("vault.list", json!({ "workspaceId": ws })).await, json!([]));
+}
+
+#[tokio::test]
+async fn a_vault_kept_in_the_repository_moves_to_this_device_and_exports_from_there() {
+    let root = scratch_data_root();
+    let (ws, engine) = (root.ws_id, Engine::new());
+    // What a much older version wrote: a sealed vault in the workspace's repository.
     let (mut old, key) = store::VaultFile::create("old1".into(), "legacy", PASS, 0).unwrap();
     old.set_secret(&key, "TOKEN", "t0ken-value").unwrap();
     let repo_file = crate::workspace::fs::entity_dir(ws, "vaults").join("old1.json");
@@ -227,175 +187,12 @@ async fn a_vault_kept_in_the_repository_moves_to_this_device_and_says_so() {
     let listed = engine.call("vault.list", json!({ "workspaceId": ws })).await;
     assert!(!repo_file.exists(), "no longer in the repository");
     assert!(device_dir(ws).join("old1.json").exists());
-    assert_eq!(listed[0]["provider"], "local");
-    assert!(listed[0]["movedAt"].is_i64(), "the user is told");
+    assert_eq!(listed[0]["kind"], "local");
 
-    engine.call("vault.unseal", json!({ "workspaceId": ws, "id": "old1", "passphrase": PASS })).await;
-    let env = load_merged_environment(ws);
-    assert_eq!(resolve_vars("{{legacy.TOKEN}}", env.as_ref()), "t0ken-value");
-    let seen = engine.call("vault.acknowledge", json!({ "workspaceId": ws, "id": "old1" })).await;
-    assert_eq!(seen["movedAt"], Value::Null);
+    let export = json!({ "workspaceId": ws, "id": "old1", "passphrase": PASS });
+    let out = engine.call("vault.export", export).await;
+    assert!(out["text"].as_str().unwrap().contains("TOKEN=\"t0ken-value\""));
 
-    // Brought back by a pull from an older version: this device's copy stays, the file goes again.
-    std::fs::write(&repo_file, serde_json::to_string(&old).unwrap()).unwrap();
-    engine.call("vault.list", json!({ "workspaceId": ws })).await;
-    assert!(!repo_file.exists());
-    let kept: Value =
-        serde_json::from_str(&std::fs::read_to_string(device_dir(ws).join("old1.json")).unwrap()).unwrap();
-    assert!(kept.get("movedAt").is_none(), "already acknowledged here");
-
-    // And again, on every later workspace open or pull: it is never told twice.
-    for _ in 0..2 {
-        std::fs::write(&repo_file, serde_json::to_string(&old).unwrap()).unwrap();
-        store::migrate(ws);
-        let listed = engine.call("vault.list", json!({ "workspaceId": ws })).await;
-        assert_eq!(listed[0]["movedAt"], Value::Null);
-    }
-}
-
-/// A linked vault on the fake `op`, pulling the item `item`.
-async fn linked(engine: &Engine, ws: &str, item: &str) -> String {
-    let created = engine
-        .call(
-            "vault.create",
-            json!({
-                "workspaceId": ws, "name": "team", "provider": "1password",
-                "settings": { "item": item, "account": "acme" }, "credential": "ops_token_for_this_device",
-            }),
-        )
-        .await;
-    created["id"].as_str().unwrap().to_string()
-}
-
-#[tokio::test]
-async fn a_linked_vault_pulls_every_secret_of_its_source_and_edits_none() {
-    let root = scratch_data_root();
-    let (ws, engine) = (root.ws_id, Engine::new());
-    providers::tests::fake_op(root.dir.path());
-    let id = linked(&engine, ws, "Stripe").await;
-    let listed = engine.call("vault.list", json!({ "workspaceId": ws })).await;
-    assert_eq!((listed[0]["state"].as_str(), listed[0]["approved"].as_bool()), (Some("sealed"), Some(true)));
-    assert_eq!(listed[0]["secrets"], json!([]), "nothing pulled yet");
-    assert_eq!(listed[0]["path"], format!("vaults/{id}.json"));
-
-    // The synced file names the source, never a value or the token.
-    let synced =
-        std::fs::read_to_string(crate::workspace::fs::entity_dir(ws, "vaults").join(format!("{id}.json"))).unwrap();
-    assert!(synced.contains("\"item\": \"Stripe\""));
-    assert!(!synced.contains("ops_token_for_this_device") && !synced.contains("value-for"));
-
-    let tested = engine.call("vault.test", json!({ "workspaceId": ws, "id": id })).await;
-    assert_eq!(tested, json!({ "names": ["api_key"] }));
-
-    let unsealed = engine.call("vault.unseal", json!({ "workspaceId": ws, "id": id })).await;
-    assert_eq!(unsealed["secrets"], json!(["api_key"]));
-    let env = load_merged_environment(ws);
-    assert_eq!(resolve_vars("{{team.api_key}}", env.as_ref()), "value-for-Stripe");
-    assert!(!engine.call("vault.list", json!({ "workspaceId": ws })).await.to_string().contains("value-for"));
-
-    // Sealed again, it still shows what it held when this device last pulled it.
-    engine.call("vault.seal", json!({ "workspaceId": ws, "id": id })).await;
-    let listed = engine.call("vault.list", json!({ "workspaceId": ws })).await;
-    assert_eq!(listed[0]["secrets"], json!(["api_key"]));
-
-    // Its secrets are changed in the provider, not here.
-    let set = json!({ "workspaceId": ws, "id": id, "name": "X", "value": "abcdefgh" });
-    assert!(engine.try_as(None, "vault.setSecret", set).await.is_err());
-    let remove = json!({ "workspaceId": ws, "id": id, "name": "api_key" });
-    assert!(engine.try_as(None, "vault.deleteSecret", remove).await.is_err());
-
-    // A source it cannot read unseals nothing.
-    let missing = linked_named(&engine, ws, "other", "missing-item").await;
-    let failed = engine.try_as(None, "vault.unseal", json!({ "workspaceId": ws, "id": missing })).await.unwrap_err();
-    assert!(failed.message.contains("no such item"), "{}", failed.message);
-}
-
-async fn linked_named(engine: &Engine, ws: &str, name: &str, item: &str) -> String {
-    let created = engine
-        .call(
-            "vault.create",
-            json!({ "workspaceId": ws, "name": name, "provider": "1password", "settings": { "item": item } }),
-        )
-        .await;
-    created["id"].as_str().unwrap().to_string()
-}
-
-#[tokio::test]
-async fn a_synced_change_of_source_needs_approval_on_this_device() {
-    let root = scratch_data_root();
-    let (ws, engine) = (root.ws_id, Engine::new());
-    providers::tests::fake_op(root.dir.path());
-    let id = linked(&engine, ws, "Stripe").await;
-
-    // A teammate points the vault at another item, and the change arrives by a pull.
-    let file = crate::workspace::fs::entity_dir(ws, "vaults").join(format!("{id}.json"));
-    let changed = std::fs::read_to_string(&file).unwrap().replace("\"Stripe\"", "\"Bank\"");
-    std::fs::write(&file, changed).unwrap();
-
-    let listed = engine.call("vault.list", json!({ "workspaceId": ws })).await;
-    assert_eq!(listed[0]["approved"], false);
-    let refused = engine.try_as(None, "vault.unseal", json!({ "workspaceId": ws, "id": id })).await.unwrap_err();
-    assert_eq!(refused.details.unwrap()["reason"], "vault_not_approved");
-
-    let approved = engine.call("vault.configure", json!({ "workspaceId": ws, "id": id })).await;
-    assert_eq!(approved["approved"], true);
-    assert_eq!(approved["settings"]["item"], "Bank");
-    engine.call("vault.unseal", json!({ "workspaceId": ws, "id": id })).await;
-    let env = load_merged_environment(ws);
-    assert_eq!(resolve_vars("{{team.api_key}}", env.as_ref()), "value-for-Bank");
-}
-
-#[tokio::test]
-async fn a_linked_vault_checks_its_provider_and_settings() {
-    let root = scratch_data_root();
-    let (ws, engine) = (root.ws_id, Engine::new());
-    for (payload, why) in [
-        (json!({ "provider": "nope" }), "unknown provider"),
-        (json!({ "provider": "azure" }), "Azure needs its key vault's name"),
-        (json!({ "provider": "1password", "settings": { "item": "--help" } }), "read as an option"),
-        (json!({ "provider": "bitwarden" }), "Bitwarden needs a token"),
-    ] {
-        let mut payload = payload;
-        payload["workspaceId"] = json!(ws);
-        payload["name"] = json!("v");
-        assert!(engine.try_as(None, "vault.create", payload).await.is_err(), "{why}");
-    }
-    let providers = engine.call("vault.providers", json!({})).await;
-    assert_eq!(providers[0]["id"], "local");
-    assert!(providers.as_array().unwrap().iter().any(|p| p["id"] == "aws" && p["installed"].is_boolean()));
-}
-
-#[tokio::test]
-async fn only_a_person_decides_where_a_linked_vault_pulls_from() {
-    let root = scratch_data_root();
-    let (ws, engine) = (root.ws_id, Engine::new());
-    providers::tests::fake_op(root.dir.path());
-    let at_terminal = |id: &str| {
-        Some(SessionIdentity {
-            session_id: id.into(),
-            client_name: Some("cli".into()),
-            client_info: Some(json!({ "terminal": "yes" })),
-            ..Default::default()
-        })
-    };
-    let create =
-        json!({ "workspaceId": ws, "name": "team", "provider": "1password", "settings": { "item": "Stripe" } });
-
-    // An agent: the command line through a pipe, or MCP (which connects the same way).
-    let refused = engine.try_as(session("agent", "cli"), "vault.create", create.clone()).await.unwrap_err();
-    assert_eq!(refused.details.unwrap()["reason"], "vault_needs_person");
-    let created = engine.try_as(at_terminal("person"), "vault.create", create).await.unwrap();
-    let id = created["id"].as_str().unwrap().to_string();
-
-    let vault = json!({ "workspaceId": ws, "id": id });
-    for action in ["vault.unseal", "vault.configure", "vault.test"] {
-        assert!(engine.try_as(session("agent", "cli"), action, vault.clone()).await.is_err(), "{action}");
-    }
-    engine.try_as(session("app", "desktop-ui"), "vault.unseal", vault.clone()).await.unwrap();
-    // Once a person unsealed it, its secrets are used like a local vault's.
-    let read = engine.try_as(session("agent", "cli"), "vault.secrets", vault).await.unwrap();
-    assert_eq!(read["secrets"]["api_key"], "value-for-Stripe");
-    // A local vault keeps its own gate, the passphrase.
-    let local = json!({ "workspaceId": ws, "name": "mine", "passphrase": PASS });
-    assert!(engine.try_as(session("agent", "cli"), "vault.create", local).await.is_ok());
+    engine.call("vault.delete", json!({ "workspaceId": ws, "id": "old1" })).await;
+    assert!(!device_dir(ws).join("old1.json").exists());
 }

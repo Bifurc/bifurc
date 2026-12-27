@@ -76,8 +76,7 @@ Groups (bifurc <group> --help shows the arguments and options of each verb)
   history       log | file | show | export                            The audit log and a file's commits
   export        formats | create                                      A workspace's items as a file
   import        check | run                                           A file of Postman, Insomnia, OpenAPI, …
-  vault [beta]  list | providers | create | set | unset | test | setup | approve | unseal | seal | rename | passphrase | delete | run
-                                                                      Encrypted secrets
+  vault         list | export | delete                                Old vaults (vaults were removed): export one
   account       list | login | repos | logout                         GitHub sign-in
   proxy         status | start | stop | restart                       The forward and the reverse proxy
   settings      show | update                                         Ports, HTTPS, update check
@@ -132,8 +131,7 @@ Exit codes
     refused because another session changed the item since you showed it (--force overwrites)
   3 a named thing was not found    4 network error of what was sent (refused, DNS, timeout)
   5 the engine is not running and could not be started or reached
-  6 needs a person: a sealed vault and no terminal to ask on, or a call the workspace policy holds for approval;
-    vault run exits with the program's own code
+  6 needs a person: a passphrase and no terminal to ask on, or a call the workspace policy holds for approval
   7 blocked by the workspace policy (policy.yaml): `blocked by policy \"name\": METHOD url`; see: bifurc policy --help";
 
 const AGENT: &str = "Usage: bifurc agent init [--dir <repo>] [--target agents|claude|both] [--skill]
@@ -222,7 +220,7 @@ const ENV: &str = "Usage: bifurc env <verb>
 
 Global is always applied; the selected environment overrides it; a lone extra environment is selected
 without being asked for. Passwords and tokens are plain variables (env set dev password=…): every output
-masks secret-looking names, show --reveal prints them. A vault is optional, for secrets a person unlocks.
+masks secret-looking names, show --reveal prints them. Vaults were removed: a secret is a variable like any other.
 
   list
   show [<id|name>] [--reveal]            One environment over Global (default: the selected one); secret-looking
@@ -489,40 +487,23 @@ The JSON of a flow
 
 const VAULT: &str = "Usage: bifurc vault <verb>
 
-[beta] Vaults are unstable and still under development: how they store data may change, and a local vault is
-never synced. Keep your own copy of any secret you store here.
+Vaults were removed from Bifurc. Keep secrets as environment variables (bifurc env set dev TOKEN=…, used as
+{{TOKEN}}; every output masks secret-looking names), or in your secret manager and run a program through its
+own command line (op run, doppler run, …). {{vault.SECRET}} is now sent as written, and a send says so.
 
-Secrets, used as {{vault.SECRET}} (and the signing key of {{$jwt …}}, see `jwt`). No vault puts a value in the
-workspace's repository. A local vault keeps its values sealed with a passphrase on this device only, and is the
-only kind whose secrets are edited here. A linked vault pulls every secret of one source in a secret manager
-(1Password, AWS, Azure, Google, HashiCorp Vault, OpenBao, Bitwarden, Doppler) through that manager's own
-command line program; its secrets are changed in the manager, and only the source is synced.
-A vault is sealed or unsealed. Unsealing lasts until the vault is sealed or the engine stops, whether it was
-unsealed here or in the desktop app. A command that needs a sealed vault unseals it: a local one asks for the
-passphrase, a linked one pulls its source (which takes a person at a terminal, or the desktop app).
+A vault an older version made may still be on this device (a local vault: its secrets sealed with its
+passphrase) or in the workspace (a linked vault: where in a secret manager it pulled from). These verbs let
+you get at it:
 
-  list                                   Vaults, their provider, whether each is sealed, and their secret names
-  create <name>                          A local vault: asks for a new passphrase (twice); it is unsealed
-  create <name> --provider <id> [--setting KEY=value]... [--credential-stdin]
-                                         A linked vault and its source, e.g. --provider 1password --setting
-                                         item=Stripe, or --provider aws --setting secretId=prod/app. The token
-                                         from stdin stays on this device. Providers and their settings:
-                                         bifurc vault providers
-  set <vault> <SECRET>                   A local vault: asks for the value (hidden; or --value-stdin)
-  test <vault>                           A linked vault: pull its source once and name what it holds (no values)
-  setup <vault> [--setting KEY=value]... [--credential-stdin | --clear-credential]
-                                         A linked vault on this device: its source, this device's token
-  approve <vault>                        Accept a linked vault's source on this device: needed once per device,
-                                         and again after a sync changed it
-  unseal <vault>                         Asks for the passphrase of a local vault
-  seal <vault>
-  passphrase <vault>                     Asks for the passphrase and for a new one (twice)
-  run <vault> -- <command…>              Run the command with the vault's secrets as environment variables,
-                                         e.g. bifurc vault run api_keys -- npm run dev
-                                         Exits with the command's exit code
-
-BIFURC_VAULT_PASSPHRASE or --passphrase-stdin give the passphrase without a prompt, and
-BIFURC_VAULT_NEW_PASSPHRASE the new one of passphrase.";
+  list                                   The old vaults: kind, where they are kept, their secret names
+  export <vault> [--format env|json] [--out <file>]
+                                         A local vault's secrets, opened with its passphrase (asked for at a
+                                         terminal; or BIFURC_VAULT_PASSPHRASE, or --passphrase-stdin), as a .env
+                                         file (default) or JSON; a linked vault's source. Printed, or written
+                                         to --out (readable by you only). Only a person exports: no terminal is
+                                         exit 6
+  delete <vault> [--yes]                 Delete what is left of it, once exported. A linked vault's file is a
+                                         synced change";
 
 const ACCOUNT: &str = "Usage: bifurc account <verb>
 
@@ -718,11 +699,11 @@ is kept in memory, last 5000 lines. Read it with: bifurc logs <service> [--error
 (--errors: warn/error lines and stack traces, repeats as `line ×42`). Free a port with: bifurc port free <port> [--kill]
 
   list                                   Local processes listening on a port (any process, not only these)
-  define <name> --cmd <command> [--port <n>] [--cwd <dir>] [--vault <vault>] [--env KEY=VALUE]... [--log-file <path>]
+  define <name> --cmd <command> [--port <n>] [--cwd <dir>] [--env KEY=VALUE]... [--log-file <path>]
                 [--mapping <name>]
-                                         Save a service; --cwd is stored as an absolute path. Do not put secrets
-                                         in --env (it is a workspace file): use --vault, whose secrets are
-                                         injected like `vault run` (sealed and no terminal: exit 6)
+                                         Save a service; --cwd is stored as an absolute path. --env is a
+                                         workspace file: for secrets, start the command through your secret
+                                         manager (--cmd \"op run -- npm run dev\")
                                          --log-file: a file the service writes; the engine follows it into the same
                                          output (stream file) while the service runs
                                          --mapping: a .localhost name (`api` is api.localhost); once the service
@@ -738,8 +719,7 @@ is kept in memory, last 5000 lines. Read it with: bifurc logs <service> [--error
   show <name>                            The definition; secret-looking env values masked
   snippet <express|fastify|next|fastapi|django|go>
                                          A one-line middleware that logs the trace header, for
-                                         bifurc capture show <id> --logs. Unknown stack: exit 2
-  --passphrase-stdin                     With up, restart: the vault passphrase from stdin";
+                                         bifurc capture show <id> --logs. Unknown stack: exit 2";
 
 const LOGS: &str = "Usage: bifurc logs <service> [--errors] [--since 2m] [--grep x] [--last 50]
 
@@ -856,21 +836,21 @@ const JWT: &str = "Usage: bifurc jwt <decode|mint>
                                          cookies of the host (or a parent domain) in this session's jar and
                                          prints `cookie <name>` first; none is exit 3. --check exits 1 when the
                                          token is expired or not valid yet. Not a JWT, or encrypted (JWE): exit 2
-  mint --key-from-vault <vault> [--claims '<json>'] [--exp 5m|none] [--secret KEY] [--alg A] [--header '<json>']
-                                         Sign a token with a vault secret and print only the token. --claims is
-                                         a JSON object; iat is added, and exp (default 15m; 30s, 5m, 1h, 2d, or
-                                         none) unless the claims have their own. --secret picks the key (default:
-                                         the only secret, else JWT_KEY). --alg HS256 HS384 HS512 RS256 ES256
-                                         (default: from the key; a PEM private key signs RS256 or ES256, else
-                                         the text is an HMAC secret). --header adds header members. A sealed
-                                         vault asks for its passphrase (--passphrase-stdin) or exits 6
+  mint [--claims '<json>'] [--exp 5m|none] [--secret VAR | --key-stdin] [--alg A] [--header '<json>']
+                                         Sign a token and print only the token. The key is the environment
+                                         variable JWT_KEY (bifurc env set dev JWT_KEY=…), or the one --secret
+                                         names, or one line of stdin with --key-stdin. --claims is a JSON object;
+                                         iat is added, and exp (default 15m; 30s, 5m, 1h, 2d, or none) unless the
+                                         claims have their own. --alg HS256 HS384 HS512 RS256 ES256 (default:
+                                         from the key; a PEM private key signs RS256 or ES256, else the text is
+                                         an HMAC secret). --header adds header members
 
 As a variable, in any request field: {{$jwt role=admin exp=5m}} is a fresh token (iat = now) each time it is
 sent. Space-separated key=value pairs; a value may be \"double quoted\" to hold spaces. Every key is a claim
 (sub=42 is the number 42, sub=\"42\" the text \"42\"; true, false, null, [..] and {..} are JSON) except
-exp (30s, 5m, 1h, 2d or none; default 15m), alg, kid (a header member), vault and secret (the key, chosen as
-for mint). Without vault= the key is the JWT_KEY secret of the one unsealed vault that has it. If no token can
-be made (vault sealed, no key, bad value) the text stays as written and the send says why on a `!` line
+exp (30s, 5m, 1h, 2d or none; default 15m), alg, kid (a header member) and secret (the variable that holds the
+key, default JWT_KEY). If no token can be made (no key, bad value) the text stays as written and the send says
+why on a `!` line
 (`warnings` with --json). No variables inside the pair list. A preview that never shows secrets leaves it as written.";
 
 const POLICY: &str = "Usage: bifurc policy <show|check>
@@ -938,11 +918,12 @@ body (origin webhook), so a signature check still passes when it is sent again. 
   save <id> --as-request [--name x] [--folder f]
                                          Save it as a request (to the forward URL when it had one)
   fixtures                               The sample events: stripe.checkout.session.completed, github.push
-  trigger <fixture> [--to <url>] [--name x] [--vault v [--secret KEY]] [--patch '<path>=<value>'] [output flags]
+  trigger <fixture> [--to <url>] [--name x] [--secret VAR] [--patch '<path>=<value>'] [output flags]
                                          Send a sample event (fresh ids, compact JSON). Goes to --to, else the
                                          one running listener (--name picks) so it is captured and forwarded.
-                                         --vault signs it with that secret (default STRIPE_WEBHOOK_SECRET or
-                                         GITHUB_WEBHOOK_SECRET): stripe-signature or x-hub-signature-256.
+                                         Signed with the environment variable --secret names, or the default
+                                         STRIPE_WEBHOOK_SECRET or GITHUB_WEBHOOK_SECRET when it is set:
+                                         stripe-signature or x-hub-signature-256.
                                          --patch edits the payload before signing. Prints the response as
                                          `requests send` does";
 
@@ -1410,7 +1391,7 @@ pub fn examples(group: &str) -> Option<&'static [&'static str]> {
             r#"bifurc claim request "Create user" --json"#,
         ],
         "services" => &[
-            r#"bifurc services define api --cmd "npm run dev" --port 3000 --cwd ./api --vault dev"#,
+            r#"bifurc services define api --cmd "npm run dev" --port 3000 --cwd ./api --env PORT=3000"#,
             "bifurc services up --all --wait --timeout 60s",
             "bifurc services ps",
             "bifurc services down api",
@@ -1433,14 +1414,14 @@ pub fn examples(group: &str) -> Option<&'static [&'static str]> {
             "bifurc webhooks listen --name \"Stripe checkout\" --folder hooks --url http://localhost:3000/webhooks/stripe",
             "bifurc webhooks stop stripe",
             "bifurc webhooks list --name stripe --last 5",
-            "bifurc webhooks trigger stripe --vault app --patch '.data.object.amount_total=500'",
+            "bifurc webhooks trigger stripe --patch '.data.object.amount_total=500'",
         ],
         "jwt" => &[
             "bifurc jwt decode eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln",
             "bifurc jwt decode --from-jar api.localhost --check",
             "bifurc jwt decode --from-jar api.localhost --json",
-            r#"bifurc jwt mint --claims '{"role":"admin"}' --exp 5m --key-from-vault jwt_dev"#,
-            "bifurc jwt mint --key-from-vault jwt_dev --secret JWT_KEY --alg HS512 --exp none",
+            r#"bifurc jwt mint --claims '{"role":"admin"}' --exp 5m"#,
+            "bifurc jwt mint --secret ADMIN_KEY --alg HS512 --exp none",
         ],
         "policy" => &[
             "bifurc policy show",

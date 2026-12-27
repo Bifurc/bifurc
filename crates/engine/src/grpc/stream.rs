@@ -87,7 +87,7 @@ struct Log {
 impl Log {
     fn message(&mut self, direction: &str, message: &DynamicMessage) {
         self.seq += 1;
-        let data = crate::vault::redact_text(&self.ws_id, call::to_json(message));
+        let data = call::to_json(message);
         bus().emit(
             "grpc.stream.message",
             json!({

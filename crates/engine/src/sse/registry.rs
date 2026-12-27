@@ -81,8 +81,7 @@ impl Entry {
     /// Append an event to the log, trim it to the ceiling and return the `sse.message` event.
     fn push(&mut self, event: SseEvent) -> Event {
         self.seq += 1;
-        // The log is what clients and files see; a secret that came back in an event is shown as its reference.
-        let data = crate::vault::redact_text(&self.workspace_id, event.data);
+        let data = event.data;
         let message = json!({
             "id": format!("{}-{}", self.stream_id, self.seq),
             "ts": now_ms(),

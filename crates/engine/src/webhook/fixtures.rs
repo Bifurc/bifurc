@@ -1,5 +1,5 @@
 //! Sample webhook events (`webhook.fixtures`) and `webhook.trigger`: build one with fresh ids and times, sign it
-//! with a secret the engine reads from the unsealed vault itself, and send it through `request.replay`.
+//! with a secret the engine reads from the environment itself, and send it through `request.replay`.
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -83,7 +83,8 @@ fn target(workspace_id: &str, to: Option<&str>, name: Option<&str>) -> Result<St
     Ok(format!("http://127.0.0.1:{}/", chosen.port))
 }
 
-/// `webhook.trigger`: a fixture, patched, signed when `vault` is given, sent through `request.replay` so the
+/// `webhook.trigger`: a fixture, patched, signed with the environment variable `secret` (or the sender's
+/// default, `STRIPE_WEBHOOK_SECRET` say, when it is set), sent through `request.replay` so the
 /// workspace policy still guards it. `patch` is a list of `{ path: [key | position, …], value }`.
 async fn trigger(params: Value, ctx: CommandContext) -> Result<Value> {
     let workspace_id = str_of(&params, "workspaceId");
@@ -142,7 +143,6 @@ mod tests {
         let mut registry = CommandRegistry::new();
         super::super::register(&mut registry);
         crate::rest::commands::register(&mut registry);
-        crate::vault::register(&mut registry);
         Arc::new(registry)
     }
 
@@ -203,30 +203,22 @@ mod tests {
         assert_eq!(push["signatureHeader"], "X-Hub-Signature-256");
     }
 
-    /// A workspace with an unsealed vault `hooks` holding both signing secrets.
-    async fn vaulted(registry: &Arc<CommandRegistry>) -> (crate::testing::ScratchRoot, Value) {
+    /// A workspace whose environment holds both default signing secrets.
+    fn with_secrets() -> crate::testing::ScratchRoot {
         let root = scratch_data_root();
-        let made = call(
-            registry,
-            "vault.create",
-            json!({"workspaceId": "ws1", "name": "hooks", "passphrase": "correct horse battery"}),
-        )
-        .await
-        .unwrap();
-        for (name, value) in [("STRIPE_WEBHOOK_SECRET", "whsec_abc"), ("GITHUB_WEBHOOK_SECRET", "gh-s3cret")] {
-            let secret = json!({"workspaceId": "ws1", "id": made["id"], "name": name, "value": value});
-            call(registry, "vault.setSecret", secret).await.unwrap();
-        }
-        (root, made["id"].clone())
+        let set = [("STRIPE_WEBHOOK_SECRET", "whsec_abc"), ("GITHUB_WEBHOOK_SECRET", "gh-s3cret"), ("MINE", "m1ne")];
+        let set: Vec<(String, String)> = set.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        assert!(crate::env::apply_variable_changes("ws1", &set, &[]));
+        root
     }
 
     #[tokio::test]
-    async fn trigger_signs_stripe_and_github_with_the_vault_secret_and_applies_patches() {
+    async fn trigger_signs_stripe_and_github_with_the_environment_secret_and_applies_patches() {
         let registry = registry();
-        let (_root, _) = vaulted(&registry).await;
+        let _root = with_secrets();
 
         let (port, got) = catcher().await;
-        let params = json!({ "workspaceId": "ws1", "fixture": "stripe.checkout", "vault": "hooks",
+        let params = json!({ "workspaceId": "ws1", "fixture": "stripe.checkout",
             "to": format!("http://127.0.0.1:{port}/in"),
             "patch": [{ "path": ["data", "object", "amount_total"], "value": 999 }] });
         let sent = call(&registry, "webhook.trigger", params).await.unwrap();
@@ -245,14 +237,23 @@ mod tests {
 
         let (port, got) = catcher().await;
         let to = format!("http://127.0.0.1:{port}/");
-        let params = json!({ "workspaceId": "ws1", "fixture": "github.push", "vault": "hooks", "to": to });
+        let params = json!({ "workspaceId": "ws1", "fixture": "github.push", "to": to });
         call(&registry, "webhook.trigger", params).await.unwrap();
         let (head, body) = got.await.unwrap();
         assert_eq!(header(&head, "x-github-event"), "push");
         assert_eq!(header(&head, "x-hub-signature-256"), format!("sha256={}", hmac_hex(b"gh-s3cret", &body)));
         assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["ref"], "refs/heads/main");
 
-        // Without a vault nothing is signed.
+        // --secret names another variable.
+        let (port, got) = catcher().await;
+        let to = format!("http://127.0.0.1:{port}/");
+        let params = json!({ "workspaceId": "ws1", "fixture": "github.push", "secret": "MINE", "to": to });
+        call(&registry, "webhook.trigger", params).await.unwrap();
+        let (head, body) = got.await.unwrap();
+        assert_eq!(header(&head, "x-hub-signature-256"), format!("sha256={}", hmac_hex(b"m1ne", &body)));
+
+        // Without the variable nothing is signed.
+        crate::env::apply_variable_changes("ws1", &[], &["GITHUB_WEBHOOK_SECRET".to_string()]);
         let (port, got) = catcher().await;
         let to = format!("http://127.0.0.1:{port}/");
         call(&registry, "webhook.trigger", json!({ "workspaceId": "ws1", "fixture": "github.push", "to": to }))
@@ -264,7 +265,7 @@ mod tests {
     #[tokio::test]
     async fn trigger_refuses_what_it_cannot_sign_or_find() {
         let registry = registry();
-        let (_root, id) = vaulted(&registry).await;
+        let _root = with_secrets();
         let refused = |params: Value| {
             let registry = registry.clone();
             async move { call(&registry, "webhook.trigger", params).await.unwrap_err() }
@@ -275,11 +276,11 @@ mod tests {
             params
         };
         assert_eq!(refused(with(json!({ "fixture": "paypal" }))).await.code, ErrorCode::BadRequest);
-        assert_eq!(refused(with(json!({ "secret": "K" }))).await.code, ErrorCode::BadRequest);
-        let missing = refused(with(json!({ "vault": "hooks", "secret": "NOPE" }))).await;
+        let missing = refused(with(json!({ "secret": "NOPE" }))).await;
         assert_eq!(missing.code, ErrorCode::NotFound);
-        assert!(missing.message.contains("NOPE") && missing.message.contains("hooks"), "{}", missing.message);
-        assert_eq!(refused(with(json!({ "vault": "nope" }))).await.code, ErrorCode::NotFound);
+        assert!(missing.message.contains("NOPE"), "{}", missing.message);
+        let vault = refused(with(json!({ "vault": "hooks" }))).await;
+        assert!(vault.message.contains("vaults were removed"), "{}", vault.message);
         let bad = json!({ "patch": [{ "path": ["id", "x"], "value": 1 }] });
         assert_eq!(refused(with(bad)).await.code, ErrorCode::BadRequest);
 
@@ -291,12 +292,6 @@ mod tests {
         let mut named = none;
         named["name"] = json!("zz");
         assert_eq!(refused(named).await.code, ErrorCode::NotFound);
-
-        // Sealed, the engine has no secret to sign with.
-        call(&registry, "vault.seal", json!({"workspaceId": "ws1", "id": id})).await.unwrap();
-        let sealed = refused(with(json!({ "vault": "hooks" }))).await;
-        assert_eq!(sealed.code, ErrorCode::Forbidden);
-        assert!(sealed.message.contains("sealed"), "{}", sealed.message);
     }
 
     #[tokio::test]

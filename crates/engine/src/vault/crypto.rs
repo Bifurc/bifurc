@@ -1,4 +1,5 @@
-//! The vault's cryptography: a passphrase becomes a key with Argon2id, and each secret is sealed on its own
+//! The cryptography of the vaults older versions made, kept to open them for an export: a passphrase became a
+//! key with Argon2id, and each secret was sealed on its own
 //! with AES-256-GCM. The associated data names the vault and the secret, so a sealed value pasted under another
 //! name (or into another vault) fails to open instead of silently answering for the wrong secret.
 
@@ -14,6 +15,7 @@ use zeroize::Zeroizing;
 use crate::protocol::{EngineError, Result};
 
 const KEY_LEN: usize = 32;
+#[cfg(test)]
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
 
@@ -36,7 +38,8 @@ pub struct Kdf {
 }
 
 impl Kdf {
-    /// The parameters new vaults get, with a fresh salt.
+    /// The parameters new vaults got, with a fresh salt: only tests make one now.
+    #[cfg(test)]
     pub fn new() -> Self {
         // Tests create many vaults; the cost matters to an attacker, not to them.
         let (m, t) = if cfg!(test) { (256, 1) } else { (64 * 1024, 3) };
@@ -76,6 +79,7 @@ pub struct Sealed {
     pub ct: String,
 }
 
+#[cfg(test)]
 pub fn seal(key: &Key, aad: &str, plaintext: &[u8]) -> Result<Sealed> {
     let cipher = Aes256Gcm::new_from_slice(key.0.as_ref()).expect("a 32 byte key");
     let nonce: [u8; NONCE_LEN] = rand::random();

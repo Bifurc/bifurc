@@ -166,7 +166,7 @@ pub fn merge_env_vars(global: Option<&Value>, active: Option<&Value>) -> Option<
 }
 
 /// The merged environment of a workspace, read from disk. It names its workspace, which lets
-/// [`resolve_vars`] also resolve `{{vault.secret}}`; an environment without one (the proxies') never does.
+/// [`resolve_vars`] also mint `{{$jwt …}}`; an environment without one (the proxies') never does.
 pub fn load_merged_environment(ws_id: &str) -> Option<Value> {
     let environments = read_all_entities(ws_id, "environments");
     let find = |id: &str| environments.iter().find(|e| str_of(e, "id") == id);
@@ -236,8 +236,8 @@ pub fn env_value<'a>(env: &'a Value, key: &str) -> Option<&'a str> {
     array_of(env, "variables").iter().find(|v| str_of(v, "key") == key).and_then(|v| v.get("value")?.as_str())
 }
 
-/// Replace `{{name}}` with the environment's value and `{{vault.secret}}` with the vault's (unknown names, and
-/// vaults that are sealed, are left as written), then expand the `{{random.*}}` generators.
+/// Replace `{{name}}` with the environment's value (unknown names are left as written), then expand the
+/// `{{random.*}}` generators. A `{{vault.secret}}` left from a removed vault is left as written too.
 pub fn resolve_vars(text: &str, env: Option<&Value>) -> String {
     let ws_id = env.map(|env| str_of(env, "workspaceId")).unwrap_or("");
     substitute(text, env.map(|env| (ws_id, |key: &str| env_value(env, key))))
@@ -253,28 +253,19 @@ fn substitute<'a>(text: &str, env: Option<(&str, impl Fn(&str) -> Option<&'a str
         return String::new();
     }
     let Some((ws_id, lookup)) = env else { return resolve_randomizers(text) };
-    // Before the main pass: a quoted value must not be read as a `{{name}}`. Like a vault reference, it needs the
-    // workspace (so not `env.resolveText`'s, nor the REST pipeline's, which mints on the wire copy instead).
+    // Before the main pass: a quoted value must not be read as a `{{name}}`. It needs the workspace (so not `env.resolveText`'s, nor the REST pipeline's, which mints on the wire copy instead).
     let minted = crate::jwt::expand(ws_id, text, None, &mut Vec::new());
     let text = minted.as_str();
-    static PATTERN: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\{\{(\w+)(?:\.(\w+))?\}\}").expect("a valid pattern"));
+    static PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{(\w+)\}\}").expect("a valid pattern"));
     let pattern = &*PATTERN;
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
     for found in pattern.find_iter(text) {
         out.push_str(&text[last..found.start()]);
         let key = found.group(1).map(|range| &text[range]).unwrap_or("");
-        let secret = found.group(2).map(|range| &text[range]);
-        match secret {
-            Some(secret) => match crate::vault::resolve_reference(ws_id, key, secret) {
-                Some(value) => out.push_str(&value),
-                None => out.push_str(&text[found.range()]),
-            },
-            None => match lookup(key) {
-                Some(value) => out.push_str(value),
-                None => out.push_str(&text[found.range()]),
-            },
+        match lookup(key) {
+            Some(value) => out.push_str(value),
+            None => out.push_str(&text[found.range()]),
         }
         last = found.end();
     }
@@ -283,7 +274,7 @@ fn substitute<'a>(text: &str, env: Option<(&str, impl Fn(&str) -> Option<&'a str
 }
 
 /// The `{{name}}` references left in `text` after it was resolved: variables no environment, session or `--var`
-/// set. A vault reference (`{{vault.secret}}`) and a generator (`{{$uuid}}`, `{{random.word}}`) are not names.
+/// set. A dotted reference (`{{vault.secret}}`, from a removed vault) and a generator (`{{$uuid}}`, `{{random.word}}`) are not names.
 pub fn unset_names(text: &str) -> Vec<String> {
     let mut names = Vec::new();
     let mut rest = text;
@@ -314,7 +305,7 @@ pub fn resolve_headers(headers: &Value, env: Option<&Value>) -> Value {
 pub fn register(registry: &mut CommandRegistry) {
     session::register(registry);
     registry.register_sync("env.resolveText", |params, _| {
-        // A client asks what text resolves to; secrets never go back to one, so vault references stay as written.
+        // A client asks what text resolves to; no token is minted for one, so `{{$jwt …}}` stays as written.
         let mut env = load_merged_environment(str_of(&params, "workspaceId"));
         if let Some(env) = env.as_mut() {
             env["workspaceId"] = json!("");

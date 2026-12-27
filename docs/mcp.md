@@ -8,7 +8,7 @@ Register it with an MCP host as a stdio server whose command is `bifurc` with th
 { "mcpServers": { "bifurc": { "command": "bifurc", "args": ["--mcp"] } } }
 ```
 
-The everyday tools (send a request, list requests, mocks and mappings, create a mock or a mapping) are listed to the agent. It finds the others with `search_tools`, reads one with `describe_tool` and runs it with `call_tool`. There is no tool that deletes anything, reads a secret, signs in or stops the engine. Vault tools are in beta.
+The everyday tools (send a request, list requests, mocks and mappings, create a mock or a mapping) are listed to the agent. It finds the others with `search_tools`, reads one with `describe_tool` and runs it with `call_tool`. There is no tool that deletes anything, reads a secret, signs in or stops the engine. Vaults were removed: `vault_list` only lists what an older version left, and exporting one is the user's to do.
 
 ```text
 Usage: bifurc --mcp [options]

@@ -169,11 +169,7 @@ pub fn imported(ctx: &mut Context, workspace: &str, done: &Value) -> String {
     };
     let requests = count("requestIds");
     let mut lines = vec![format!("saved {requests} request{}", if requests == 1 { "" } else { "s" })];
-    for (key, what) in [
-        ("variables", "new variables"),
-        ("vaultSecrets", "sealed in the vault"),
-        ("keptInRequests", "kept in the requests"),
-    ] {
+    for (key, what) in [("variables", "new variables"), ("keptInRequests", "kept in the requests")] {
         if count(key) > 0 {
             lines.push(format!("{what}: {}", names(key)));
         }
@@ -695,7 +691,7 @@ mod tests {
             ),
         ];
         let done = json!({"requestIds": ["r1", "r2"], "flowId": "f1", "variables": ["token"], "cookies": 0,
-            "vaultSecrets": [], "keptInRequests": [], "dropped": {"analytics": 1, "assets": 5, "preflights": 1}});
+            "keptInRequests": [], "dropped": {"analytics": 1, "assets": 5, "preflights": 1}});
         let (out, _) = crate::testing::run(&argv, answers, |c| Ok(imported(c, "w1", &done)));
         assert_eq!(
             out.unwrap(),

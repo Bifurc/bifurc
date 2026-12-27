@@ -39,5 +39,5 @@
   "bootstrap.starting": "Bifurc エンジンを起動しています…",
   "bootstrap.failed_title": "エンジンを起動できませんでした",
   "bootstrap.retry": "再試行",
-  "vault.moved_notice": "ボールトは同期されなくなりました。{names} はこのデバイスにのみ保管されます。詳しくは「ボールト」をご覧ください。"
+  "vault.removed_notice": "ボールトは Bifurc から削除されました。以前のバージョンの {names} がまだ残っています。サイドバーの「古いボールト」から中身をエクスポートしてください。"
 }

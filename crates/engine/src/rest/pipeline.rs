@@ -20,7 +20,6 @@ use crate::{
         json::{array_of, merged, opt_str, str_of},
         replay::decode_base64_lenient,
     },
-    vault::{Redactor, references_in, resolve_value_allowed},
 };
 
 /// The three scripts a request may carry. Absent or whitespace-only means "do not run it".
@@ -95,14 +94,14 @@ where
     Fut: Future<Output = Result<Value>> + Send,
 {
     let full_env = load_merged_environment(ws_id);
-    // Scripts, the echoed request and the logs hold `{{vault.secret}}` as written; the values are put in only
-    // on the copy that is sent, and only for references the request's own author wrote (not ones that arrived
-    // from elsewhere, such as a response a script copied from).
-    let mut allowed = references_in(&request.to_string());
+    // Scripts, the echoed request and the logs hold `{{$jwt …}}` as written; tokens are minted only on the copy
+    // that is sent, and only for placeholders the request's own author wrote (not ones that arrived from
+    // elsewhere, such as a response a script copied from).
+    let mut allowed = crate::jwt::authored_in(&request.to_string());
     for script in [&scripts.pre, &scripts.post, &scripts.test].into_iter().flatten() {
-        allowed.extend(references_in(script));
+        allowed.extend(crate::jwt::authored_in(script));
     }
-    allowed.extend(references_in(&full_env.as_ref().map(authored_variables_text).unwrap_or_default()));
+    allowed.extend(crate::jwt::authored_in(&full_env.as_ref().map(authored_variables_text).unwrap_or_default()));
     let env = full_env.map(|mut env| {
         env["workspaceId"] = json!("");
         env
@@ -160,9 +159,15 @@ where
             warnings.push(format!("header {name} sends {{{{{unset}}}}} as written: {unset} is not set"));
         }
     }
+    // Vaults were removed: a `{{vault.secret}}` left from one is sent as written, and the send says so.
+    for reference in crate::vault::leftover_references(&resolved.to_string()) {
+        warnings.push(format!(
+            "{reference} is sent as written: vaults were removed, so put the secret in an environment variable"
+        ));
+    }
     let send_start = Instant::now();
     let mut wire = resolved.clone();
-    resolve_value_allowed(ws_id, &mut wire, &allowed, &mut warnings);
+    crate::jwt::expand_value_authored(ws_id, &mut wire, &allowed, &mut warnings);
     let response = send(wire).await?;
     let duration_ms = send_start.elapsed().as_millis() as u64;
 
@@ -243,20 +248,6 @@ where
     }
     if let Some(error) = post_script_error {
         out["postScriptError"] = json!(error);
-    }
-    // What goes back to a client (and into history and reports) names a secret, never shows it.
-    if let Some(redactor) = Redactor::for_workspace(ws_id) {
-        let mut body = out["response"]["body"].take();
-        redactor.base64_body(&mut body);
-        out["response"]["body"] = body;
-        for part in ["request", "tests", "testLogs", "preScriptError", "postScriptError"] {
-            if let Some(value) = out.get_mut(part) {
-                redactor.value(value);
-            }
-        }
-        if let Some(headers) = out["response"].get_mut("headers") {
-            redactor.value(headers);
-        }
     }
     Ok(out)
 }

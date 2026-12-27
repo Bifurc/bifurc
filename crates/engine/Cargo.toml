@@ -28,7 +28,7 @@ base64 = "0.22"
 sha1 = "0.11"
 sha2 = "0.11"
 hex = "0.4"
-# Vaults: Argon2id turns a passphrase into a key, AES-256-GCM seals each secret, `zeroize` wipes keys and values.
+# Exporting old vaults: Argon2id turns a passphrase into a key, AES-256-GCM opens each secret, `zeroize` wipes them.
 argon2 = "0.5"
 aes-gcm = "0.10"
 zeroize = "1"

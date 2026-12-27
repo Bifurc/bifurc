@@ -86,9 +86,7 @@ pub fn register(registry: &mut CommandRegistry) {
             let outcome =
                 crate::cookies::scoped(ws_id, ctx.registry.invoke("soap.execute", payload, ctx.clone())).await;
             response_history::record_text(ws_id, &params, "POST", &url, &outcome);
-            let mut result = outcome?;
-            crate::vault::redact_value(ws_id, &mut result);
-            Ok(result)
+            outcome
         })
         .await
     });

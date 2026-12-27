@@ -35,7 +35,6 @@ use crate::{
     model::{
         git::{FileState, HistoryEntry, date_time_utc, parse_history},
         snippet::{SnippetKind, snippet},
-        vault::VaultState,
     },
 };
 
@@ -45,10 +44,9 @@ enum Panel {
     Snippet,
     Types,
     Variables,
-    Vault,
 }
 
-const PANELS: [Panel; 5] = [Panel::History, Panel::Snippet, Panel::Types, Panel::Variables, Panel::Vault];
+const PANELS: [Panel; 4] = [Panel::History, Panel::Snippet, Panel::Types, Panel::Variables];
 
 impl Panel {
     fn label(self) -> &'static str {
@@ -57,7 +55,6 @@ impl Panel {
             Panel::Snippet => t("shell.right_sidebar.panel_snippet"),
             Panel::Types => t("types.panel"),
             Panel::Variables => t("shell.right_sidebar.panel_variables"),
-            Panel::Vault => t("shell.right_sidebar.panel_vault"),
         }
     }
 }
@@ -374,7 +371,7 @@ impl RightSidebar {
     }
 }
 
-/// The header of the Variables and Vault tables; its cells are as wide as the rows' ([`cell`]).
+/// The header of the Variables table; its cells are as wide as the rows' ([`cell`]).
 fn table_header(labels: [&'static str; 3], cx: &gpui_kit::App) -> Div {
     let theme = cx.theme();
     h_flex()
@@ -410,48 +407,6 @@ fn cell(content: impl IntoElement) -> Div {
     div().flex_1().min_w_0().overflow_hidden().text_ellipsis().child(content)
 }
 
-impl RightSidebar {
-    /// The secrets `{{vault.NAME}}` can name: every vault's secret names, never values. A sealed vault's
-    /// names are shown too, marked, because they resolve once it is unsealed.
-    fn render_vault(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let theme = cx.theme().clone();
-        let vaults = self.model.read(cx).vaults().to_vec();
-        if vaults.iter().all(|vault| vault.secrets.is_empty()) {
-            return page::empty(t("shell.right_sidebar.no_secrets"), t("shell.right_sidebar.add_secrets"));
-        }
-        let mut rows = Vec::new();
-        for vault in &vaults {
-            let sealed = vault.state == VaultState::Sealed;
-            for secret in &vault.secrets {
-                let copy = vault.reference(secret);
-                rows.push(
-                    table_row(cx)
-                        .id(gpui_kit::ElementId::Name(format!("vault-ref-{}-{secret}", vault.id).into()))
-                        .when(sealed, |this| this.text_color(theme.muted_foreground))
-                        .child(cell(secret.clone()).font_family(theme.mono_font_family.clone()))
-                        .child(cell(vault.name.clone()))
-                        .child(cell(vault.state.label()).text_color(theme.muted_foreground))
-                        .child(copy_button(rows.len(), copy.clone()))
-                        // A click copies the reference, `{{vault.SECRET}}`.
-                        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))),
-                );
-            }
-        }
-        v_flex()
-            .size_full()
-            .child(table_header(
-                [
-                    t("shell.right_sidebar.col_secret"),
-                    t("shell.right_sidebar.panel_vault"),
-                    t("shell.right_sidebar.col_state"),
-                ],
-                cx,
-            ))
-            .child(v_flex().id("vault-secrets").flex_1().min_h_0().overflow_y_scroll().children(rows))
-            .into_any_element()
-    }
-}
-
 impl Render for RightSidebar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -461,7 +416,6 @@ impl Render for RightSidebar {
             Panel::Snippet => self.render_snippet(cx),
             Panel::Types => self.render_types(cx),
             Panel::Variables => self.render_variables(cx),
-            Panel::Vault => self.render_vault(cx),
         };
         v_flex()
             .size_full()

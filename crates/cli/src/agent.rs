@@ -36,7 +36,7 @@ Bifurc runs on this machine. Use `bifurc` instead of curl or a throwaway script 
 - Hosts that are not `*.localhost` reach mocks, faults and capture only through the forward proxy: `bifurc proxy status`.
 - Flows: `bifurc flows create --steps checkout.yaml`; `bifurc flows run "Checkout"`. A folder of requests: `bifurc runner run auth --bail`
 - Variables: `bifurc env show`; a send takes `--env <name>`; `bifurc env auth dev --login Login` logs in again on a 401 or 403; `bifurc changes` lists what others changed since you last asked.
-- Secrets print masked and vault values never print. Keep passwords and tokens as environment variables (`bifurc env set dev password=…`) and use {{variables}} in commands; a vault is optional.
+- Secrets print masked. Keep passwords and tokens as environment variables (`bifurc env set dev password=…`) and use {{variables}} in commands.
 - Windows Git Bash rewrites arguments that start with `/`: set `MSYS_NO_PATHCONV=1` or use a glob: `bifurc capture list --path '*/orders'`
 - More: bifurc help <word> finds the lines of every help that name it (help csrf); bifurc help <group> --examples."#;
 

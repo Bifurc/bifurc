@@ -12,7 +12,6 @@ body:
         - requests
         - mocks
         - workspaces / git
-        - vaults (beta)
         - CLI
         - MCP
         - UI

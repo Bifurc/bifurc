@@ -197,9 +197,7 @@ pub fn register(registry: &mut CommandRegistry) {
                 };
                 response_history::record(ws_id, id, capture);
             }
-            let mut result = outcome?;
-            crate::vault::redact_value(ws_id, &mut result);
-            Ok(result)
+            outcome
         })
         .await
     });

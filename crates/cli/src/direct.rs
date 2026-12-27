@@ -463,11 +463,10 @@ pub fn verbs() -> Vec<Verb> {
             Effect::Adds,
             "Save entries as requests, in a new folder when there are several, optionally chained into a flow.",
         )
-        .details("Credentials go to the selected environment or an unsealed vault, cookies to the workspace's jar, when asked.")
+        .details("Credentials go to the selected environment, cookies to the workspace's jar, when asked.")
         .args(vec![
             operand("entry", "ids", Take::List, "The ids of the entries."),
-            option("secrets", "secrets", Take::Choice(&["keep", "environment", "vault"]), "Where credentials go. Default: keep."),
-            option("vault", "vaultId", Take::Vault, "The unsealed vault, with --secrets vault."),
+            option("secrets", "secrets", Take::Choice(&["keep", "environment"]), "Where credentials go. Default: keep."),
             option("jar", "cookiesToJar", Take::Bool, "true: move cookies into the cookie jar."),
             option("flow", "flow", Take::Bool, "true: also build a flow that sends them in the captured order."),
             option("folder", "folderName", Take::Text, "The name of the new folder (and flow). Default: Captured."),
@@ -739,39 +738,11 @@ pub fn verbs() -> Vec<Verb> {
         .args(vec![operand("file", "blobId", Take::File, "The key, a PEM file.")]),
         verb(&["tls", "remove"], "tls.removeCert", Effect::Deletes, "Remove the root certificate and its key.")
             .scope(Scope::Engine),
-        // -- Vaults, updates ----------------------------------------------------------------------------------
-        verb(
-            &["vault", "rename"],
-            "vault.rename",
-            Effect::Changes,
-            "Rename a vault; {{vault.SECRET}} references follow the new name.",
-        )
-        .args(vec![
-            operand("vault", "id", Take::Vault, "The vault's name."),
-            operand("name", "name", Take::Text, "The new name."),
-        ]),
-        verb(&["vault", "unset"], "vault.deleteSecret", Effect::Deletes, "Remove one secret from a local vault.")
-            .details("A linked vault's secrets are removed in its provider; the next pull leaves them out.")
-            .args(vec![
-                operand("vault", "id", Take::Vault, "The vault's name."),
-                operand("secret", "name", Take::Text, "The secret's name."),
-            ]),
-        verb(&["vault", "delete"], "vault.delete", Effect::Deletes, "Delete a vault and every secret in it.")
+        // -- What is left of vaults, updates -------------------------------------------------------------------
+        verb(&["vault", "delete"], "vault.delete", Effect::Deletes, "Delete what an older version left of a vault.")
+            .details("A local vault's sealed secrets, or a linked vault's source (a synced change). Export it first.")
             .confirm()
             .args(vec![operand("vault", "id", Take::Vault, "The vault's name.")]),
-        verb(&["vault", "providers"], "vault.providers", Effect::Reads, "The secret managers a vault can be linked to.")
-            .scope(Scope::Engine),
-        verb(&["vault", "test"], "vault.test", Effect::Runs, "Pull a linked vault's source once and name what it holds.")
-            .details("Prints the names of the secrets it would pull, never a value. Needs a person at a terminal.")
-            .args(vec![operand("vault", "id", Take::Vault, "The vault's name.")]),
-        verb(
-            &["vault", "approve"],
-            "vault.configure",
-            Effect::Changes,
-            "Accept on this device where a linked vault pulls its secrets from.",
-        )
-        .details("Needed once on each device, and again when a sync changed its provider settings.")
-        .args(vec![operand("vault", "id", Take::Vault, "The vault's name.")]),
         verb(&["update", "skip"], "update.skip", Effect::Changes, "Stop being told about one version of Bifurc.")
             .scope(Scope::Engine)
             .args(vec![operand("version", "version", Take::Text, "The version to skip, e.g. 0.7.0.")]),

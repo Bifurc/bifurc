@@ -1,7 +1,7 @@
 # Contributing to Bifurc
 
 Bifurc is a free project maintained by one person. PRs are welcome but may take a while to review, and some will
-be declined to keep the scope small. Open an issue before starting anything bigger than a bug fix. Vaults are in beta; please don't open feature PRs for them yet.
+be declined to keep the scope small. Open an issue before starting anything bigger than a bug fix.
 
 ## Before you open a pull request
 

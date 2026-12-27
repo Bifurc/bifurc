@@ -1001,10 +1001,10 @@ pub fn catalog() -> Vec<Tool> {
         Row {
             name: "vault_list",
             words: &["vault", "list"],
-            summary: "(beta) List the secret vaults, whether each is sealed, and the names of their secrets (never the values).",
-            details: "A secret is used in a request as {{vault.SECRET}}. Creating a vault, setting a secret, unsealing \
-                and changing the passphrase take a secret, so the user does them: in the desktop app or with the \
-                bifurc command (bifurc vault --help).",
+            summary: "List the vaults an older version of Bifurc left in this workspace (vaults were removed).",
+            details: "Names and secret names only, never a value. {{vault.SECRET}} no longer resolves: secrets are \
+                environment variables now (env_set). Exporting or deleting an old vault is the user's to do, in \
+                the desktop app or with bifurc vault export at a terminal.",
             effect: Effect::Reads,
             upfront: false,
             scoped: true,
@@ -1360,7 +1360,7 @@ pub fn catalog() -> Vec<Tool> {
             name: "services",
             words: &["services"],
             summary: "Dev servers the engine runs in the background: define, up, down, restart, remove, ps, show..",
-            details: "`verb` first, then the service `name` (up and down also take `all`). define saves {cmd, port, cwd, vault, env, mapping};                 up starts it (`wait` blocks until its port listens, timeout is an error); ps lists state, port, pid, uptime                 and health, with the last error lines of a crashed one. Read output with the logs tool. snippet <stack> prints a middleware that logs the trace id.",
+            details: "`verb` first, then the service `name` (up and down also take `all`). define saves {cmd, port, cwd, env, mapping};                 up starts it (`wait` blocks until its port listens, timeout is an error); ps lists state, port, pid, uptime                 and health, with the last error lines of a crashed one. Read output with the logs tool. snippet <stack> prints a middleware that logs the trace id.",
             effect: Effect::Runs,
             upfront: false,
             scoped: true,
@@ -1376,12 +1376,11 @@ pub fn catalog() -> Vec<Tool> {
                 text("cmd", "cmd", "define: the shell command, e.g. npm run dev."),
                 typed("port", "port", Type::Integer, "define: the port it listens on."),
                 text("cwd", "cwd", "define: the directory to run in."),
-                text("vault", "vault", "define: a vault whose secrets become environment variables."),
                 text("log_file", "log-file", "define: a file the service writes; tailed into its output."),
                 text("mapping", "mapping", "define: a .localhost name the engine points at the port the service opens."),
                 Param {
                     name: "env",
-                    about: "define: environment variables (not for secrets: use vault).",
+                    about: "define: environment variables of the service.",
                     ty: Type::TextMap,
                     place: Place::Pairs("env", "="),
                     required: false,
@@ -1451,7 +1450,7 @@ pub fn catalog() -> Vec<Tool> {
             name: "webhooks",
             words: &["webhooks"],
             summary: "Capture a webhook from the internet as a request, or send sample ones: listen, stop, list, show, save, fixtures, trigger.",
-            details: "`verb` first. listen opens a public cloudflared address, blocks until one webhook arrives (up to 10 minutes) and saves it as a webhook request named `name` in `folder`, sent to `url`. save needs `as_request`. show and save take the #id from list. fixtures lists the sample events; trigger sends one (`id` is its name, e.g. github.push) to `to`, else the running listener (`name` picks it), signed with a secret from `vault` (`secret` names the key) and changed by `patch`.",
+            details: "`verb` first. listen opens a public cloudflared address, blocks until one webhook arrives (up to 10 minutes) and saves it as a webhook request named `name` in `folder`, sent to `url`. save needs `as_request`. show and save take the #id from list. fixtures lists the sample events; trigger sends one (`id` is its name, e.g. github.push) to `to`, else the running listener (`name` picks it), signed with the environment variable `secret` names (default STRIPE_WEBHOOK_SECRET or GITHUB_WEBHOOK_SECRET, when set) and changed by `patch`.",
             effect: Effect::Runs,
             upfront: false,
             scoped: false,
@@ -1469,8 +1468,7 @@ pub fn catalog() -> Vec<Tool> {
                     text("url", "url", "listen: the URL the saved request sends to."),
                     typed("last", "last", Type::Integer, "list: at most this many (default 20)."),
                     text("to", "to", "trigger: send to this URL instead."),
-                    text("vault", "vault", "trigger: sign with a secret from this vault."),
-                    text("secret", "secret", "trigger: the secret's key (default STRIPE_WEBHOOK_SECRET or GITHUB_WEBHOOK_SECRET)."),
+                    text("secret", "secret", "trigger: the environment variable that holds the signing secret (default STRIPE_WEBHOOK_SECRET or GITHUB_WEBHOOK_SECRET)."),
                     Param {
                         name: "patch",
                         about: "trigger: set payload fields before signing, each '<path>=<value>'.",
@@ -1487,8 +1485,8 @@ pub fn catalog() -> Vec<Tool> {
         Row {
             name: "jwt",
             words: &["jwt"],
-            summary: "Read a JWT or sign one for tests: decode (claims and expiry in human time) or mint (signed with a vault key).",
-            details: "`verb` first. decode takes the `token`, or `from_jar` (a host: decodes the JWT-shaped cookies of that host in the session's jar; the cookie values stay masked elsewhere); it never verifies the signature. `check` makes an expired token (or one not valid yet) exit 1. mint needs `key_from_vault` (a vault that is unsealed, else exit 6) and prints only the token: `claims` is a JSON object text, `exp` is 30s, 5m, 1h, 2d or none (default 15m), `secret` picks the key when the vault has several (default: the only one, else JWT_KEY), `alg` is HS256, HS384, HS512, RS256 or ES256 (default: from the key), `header` adds JSON object text to the header. In any request field, `{{$jwt role=admin exp=5m}}` is a fresh token signed with the unsealed vault that holds JWT_KEY (keys: exp, alg, kid, vault, secret; the rest are claims); if it cannot be made it stays as written and the result carries a warning.",
+            summary: "Read a JWT or sign one for tests: decode (claims and expiry in human time) or mint (signed with a key from the environment).",
+            details: "`verb` first. decode takes the `token`, or `from_jar` (a host: decodes the JWT-shaped cookies of that host in the session's jar; the cookie values stay masked elsewhere); it never verifies the signature. `check` makes an expired token (or one not valid yet) exit 1. mint signs with the environment variable JWT_KEY (or the one `secret` names) and prints only the token: `claims` is a JSON object text, `exp` is 30s, 5m, 1h, 2d or none (default 15m), `alg` is HS256, HS384, HS512, RS256 or ES256 (default: from the key), `header` adds JSON object text to the header. In any request field, `{{$jwt role=admin exp=5m}}` is a fresh token signed with the environment variable JWT_KEY (keys: exp, alg, kid, secret; the rest are claims); if it cannot be made it stays as written and the result carries a warning.",
             effect: Effect::Runs,
             upfront: false,
             scoped: false,
@@ -1503,8 +1501,7 @@ pub fn catalog() -> Vec<Tool> {
                 operand("token", "decode: the token."),
                 text("from_jar", "from-jar", "decode: a host whose JWT cookies to decode."),
                 switch("check", "check", None, "decode: exit 1 when the token is expired or not valid yet."),
-                text("key_from_vault", "key-from-vault", "mint: the vault whose secret signs."),
-                text("secret", "secret", "mint: the secret's name in the vault."),
+                text("secret", "secret", "mint: the environment variable that holds the key (default JWT_KEY)."),
                 text("claims", "claims", "mint: the claims, a JSON object."),
                 text("exp", "exp", "mint: lifetime such as 5m, or none (default 15m)."),
                 text("alg", "alg", "mint: HS256, HS384, HS512, RS256 or ES256."),
@@ -1843,9 +1840,8 @@ mod tests {
         for tool in catalog() {
             assert!(!["engine", "call", "commands"].contains(&tool.words[0]), "{}", tool.name);
             assert!(tool.name != "account_login", "{}", tool.name);
-            // The vault verbs that ask for a passphrase or a value, or hand the secrets to a program.
-            let secret = ["create", "set", "unseal", "passphrase", "run"].contains(tool.words.last().unwrap());
-            assert!(tool.words[0] != "vault" || !secret, "{}", tool.name);
+            // What is left of vaults: listing them, never exporting their values.
+            assert!(tool.words[0] != "vault" || ["list", "delete"].contains(&tool.words[1]), "{}", tool.name);
         }
     }
 

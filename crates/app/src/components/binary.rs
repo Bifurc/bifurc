@@ -182,6 +182,21 @@ pub fn save_to_file<V: 'static>(
     .detach();
 }
 
+/// Asks where to save a file and hands the chosen path to `done`, for a file someone else writes (the engine
+/// writes an old vault's export itself). Cancelling the dialog is not an outcome; `done` is not called.
+pub fn choose_save_path<V: 'static>(
+    suggested_name: String,
+    cx: &mut Context<V>,
+    done: impl FnOnce(&mut V, PathBuf, &mut Context<V>) + 'static,
+) {
+    let chosen = cx.prompt_for_new_path(&downloads_dir(), Some(&suggested_name));
+    cx.spawn(async move |this, cx| {
+        let Ok(Ok(Some(path))) = chosen.await else { return };
+        this.update(cx, |this, cx| done(this, path, cx)).ok();
+    })
+    .detach();
+}
+
 /// A file the user chose: its name, its bytes and the content type its name suggests.
 pub struct PickedFile {
     pub name: String,

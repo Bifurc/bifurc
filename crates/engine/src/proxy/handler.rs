@@ -86,17 +86,17 @@ pub async fn proxy_to_upstream<W: AsyncWrite + Unpin>(
 
 /// A request after a rule's request script, ready to send.
 pub(super) struct ScriptedRequest {
-    /// What goes on the wire: the vault references the script's author wrote are replaced with their values.
+    /// What goes on the wire: the `{{$jwt …}}` placeholders the script's author wrote are minted.
     pub headers: Headers,
     pub body: Vec<u8>,
     /// The headers as the script left them, secrets unresolved, for the log.
     pub shown_headers: Headers,
 }
 
-/// Runs the rule's request script (a failing one leaves the request as it was). A rule can inject a secret by
-/// writing `{{vault.secret}}` into a header or the body; only references that appear in the script itself are
-/// resolved, so a client cannot get a secret out of the proxy by sending a reference of its own. The script
-/// runs before any value is put in, so it never sees one.
+/// Runs the rule's request script (a failing one leaves the request as it was). A rule can add a token by
+/// writing `{{$jwt …}}` into a header or the body; only placeholders that appear in the script itself are
+/// minted, so a client cannot get the proxy to sign a token of its own. The script runs before any token is
+/// minted, so it never sees one.
 pub(super) async fn run_request_script(
     rule: &ProxyRule,
     ws_id: &str,
@@ -111,7 +111,7 @@ pub(super) async fn run_request_script(
             shown_body = result.body.into_bytes();
         }
     }
-    let allowed = crate::vault::references_in(&rule.request_script);
+    let allowed = crate::jwt::authored_in(&rule.request_script);
     // What the client sent and the script left alone stays as written; only what the script set is resolved.
     let wire_headers: Headers = shown_headers
         .iter()
@@ -120,14 +120,14 @@ pub(super) async fn run_request_script(
             let wire = if from_client {
                 value.clone()
             } else {
-                crate::vault::resolve_allowed(ws_id, value, &allowed, &mut Vec::new())
+                crate::jwt::expand(ws_id, value, Some(&allowed), &mut Vec::new())
             };
             (name.clone(), wire)
         })
         .collect();
     let wire_body = match std::str::from_utf8(&shown_body) {
         Ok(text) if shown_body != body && text.contains("{{") => {
-            crate::vault::resolve_allowed(ws_id, text, &allowed, &mut Vec::new()).into_bytes()
+            crate::jwt::expand(ws_id, text, Some(&allowed), &mut Vec::new()).into_bytes()
         }
         _ => shown_body,
     };

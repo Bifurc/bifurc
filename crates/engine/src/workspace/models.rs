@@ -153,7 +153,7 @@ impl Mapping {
 /// An environment as `{{variables}}` are resolved against it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Environment {
-    /// Whose vault `{{vault.secret}}` reads; empty never resolves one.
+    /// Whose key `{{$jwt …}}` signs with; empty never mints one.
     pub workspace_id: String,
     pub variables: Vec<EnvVariable>,
 }

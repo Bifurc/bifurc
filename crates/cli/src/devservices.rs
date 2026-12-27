@@ -13,7 +13,6 @@ use crate::{
     error::{CliError, Result},
     format::{aligned, js_template},
     response::{is_sensitive_name, mask},
-    vault,
     wait::{duration, probe_port},
 };
 
@@ -52,7 +51,13 @@ fn targets(ctx: &Context, rows: &[Value], all_by_default: bool) -> Result<Vec<Va
 }
 
 fn define(ctx: &mut Context) -> Result<String> {
-    ctx.accept(&["cmd", "port", "cwd", "vault", "env", "log-file", "mapping"], 1)?;
+    if ctx.args.has("vault") {
+        return Err(CliError::usage(
+            "--vault is gone with the vaults: give the service its secrets with --env, or start it through your \
+             secret manager (e.g. --cmd \"op run -- npm run dev\")",
+        ));
+    }
+    ctx.accept(&["cmd", "port", "cwd", "env", "log-file", "mapping"], 1)?;
     let args = ctx.args;
     let name = need(args.positional(2), "service name")?;
     let cmd = need(args.flag("cmd"), "--cmd <command>")?;
@@ -75,9 +80,6 @@ fn define(ctx: &mut Context) -> Result<String> {
         // Like --cwd: the engine tails it from elsewhere.
         let full = std::path::absolute(file).map_err(|e| CliError::usage(format!("--log-file \"{file}\": {e}")))?;
         payload["logFile"] = json!(full.to_string_lossy());
-    }
-    if let Some(vault) = args.flag("vault") {
-        payload["vault"] = json!(vault);
     }
     if let Some(mapping) = args.flag("mapping") {
         payload["mapping"] = json!(mapping);
@@ -139,14 +141,7 @@ fn wait_for(ctx: &mut Context, workspace: &str, service: &Value, timeout: Durati
 
 /// `services up [<name>|--all] [--wait [--timeout 30s]]` and `services restart <name>`.
 fn up(ctx: &mut Context, restart: bool) -> Result<String> {
-    ctx.accept(
-        if restart {
-            &["wait", "timeout", "passphrase-stdin"]
-        } else {
-            &["all", "wait", "timeout", "passphrase-stdin"]
-        },
-        1,
-    )?;
+    ctx.accept(if restart { &["wait", "timeout"] } else { &["all", "wait", "timeout"] }, 1)?;
     if restart {
         need(ctx.args.positional(2), "service name")?;
     }
@@ -172,12 +167,7 @@ fn up(ctx: &mut Context, restart: bool) -> Result<String> {
         if restart {
             ctx.request("devservice.down", json!({ "workspaceId": workspace, "name": name }))?;
         }
-        let mut payload = json!({ "workspaceId": workspace, "name": name });
-        if let Some(vault_name) = service["vault"].as_str().filter(|v| !v.is_empty()) {
-            let secrets: Map<String, Value> =
-                vault::secrets_of(ctx, &workspace, vault_name)?.into_iter().map(|(k, v)| (k, json!(v))).collect();
-            payload["secrets"] = Value::Object(secrets);
-        }
+        let payload = json!({ "workspaceId": workspace, "name": name });
         let done = ctx.request("devservice.up", payload)?["service"].clone();
         let verb = if service["state"] == "running" && !restart { "already running" } else { "started" };
         lines.push(format!("{verb} {name} (pid {})", js_template(done.get("pid"))));
@@ -479,23 +469,19 @@ mod tests {
             "A=1",
             "--env",
             "B=x=y",
-            "--vault",
-            "keys",
         ];
         let (out, calls) = run(&argv, engine(vec![]), services_define);
         assert_eq!(out.unwrap(), "defined api · npm run dev · port 3000");
         let sent = &payloads(&calls, "devservice.define")[0];
         assert!(std::path::Path::new(sent["cwd"].as_str().unwrap()).is_absolute());
-        assert_eq!(
-            (&sent["env"], &sent["vault"], &sent["port"]),
-            (&json!({"A": "1", "B": "x=y"}), &json!("keys"), &json!(3000))
-        );
+        assert_eq!((&sent["env"], &sent["port"]), (&json!({"A": "1", "B": "x=y"}), &json!(3000)));
         for bad in [
             vec!["services", "define", "api"],
             vec!["services", "define", "api", "--cmd", "x", "--port", "99999"],
             vec!["services", "define", "api", "--cmd", "x", "--env", "oops"],
             vec!["services", "define", "api", "--cmd", "x", "--cwd", "no/such/dir"],
             vec!["services", "define", "api", "--cmd", "x", "--bogus", "1"],
+            vec!["services", "define", "api", "--cmd", "x", "--vault", "keys"],
         ] {
             assert_eq!(run(&bad, engine(vec![]), services_define).0.unwrap_err().code(), 2, "{bad:?}");
         }

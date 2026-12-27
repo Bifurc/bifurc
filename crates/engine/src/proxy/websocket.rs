@@ -22,7 +22,7 @@ use tokio_tungstenite::{
 use super::{
     handler::{http_url, match_proxy_rule},
     response::{LiveLog, collect_response_headers, log_body, send_html},
-    routing::{Exchange, error_entry, mask_secrets},
+    routing::{Exchange, error_entry},
     wire::raw_header,
 };
 use crate::kernel::traffic::{Headers, emit_log, emit_log_message};
@@ -183,7 +183,6 @@ async fn relay_websocket<S: AsyncRead + AsyncWrite + Unpin>(
 
     entry.live = false;
     entry.duration_ms = Some(elapsed());
-    mask_secrets(&mut entry);
     emit_log(&entry);
 }
 

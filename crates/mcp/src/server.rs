@@ -214,7 +214,7 @@ impl Server {
             return Outcome {
                 text: format!(
                     "No tool matches \"{query}\". The tools are about: requests, flows, mocks, mappings, rules, env, \
-                     folders, runner, health, capture, cookies, sync, history, export, import, workspaces, vault, \
+                     folders, runner, health, capture, cookies, sync, history, export, import, workspaces, \
                      account, proxy, settings, tls, services. An empty query lists them all."
                 ),
                 failed: false,
@@ -462,10 +462,7 @@ mod tests {
         let ran = call(&server, CALL_TOOL, json!({"name": "health_create", "arguments": "name=Users"}));
         assert_eq!(ran.text, "call_tool: \"arguments\" must be an object");
         let ran = call(&server, CALL_TOOL, json!({"name": "vault_unseal"}));
-        assert_eq!(
-            ran.text,
-            "no tool \"vault_unseal\"; did you mean: vault_list, vault_rename, vault_unset, vault_delete, vault_providers"
-        );
+        assert_eq!(ran.text, "no tool \"vault_unseal\"; did you mean: vault_list, vault_delete");
         assert_eq!(call(&server, CALL_TOOL, json!({})).text, "call_tool: missing \"name\"");
     }
 

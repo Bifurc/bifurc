@@ -171,8 +171,8 @@ impl<S: Read + Write> Session<S> {
         if let Some(name) = session {
             payload["session"] = json!(name);
         }
-        // A person at a terminal, not an agent's pipe: the engine lets only a person decide where a linked
-        // vault's values are read from.
+        // A person at a terminal, not an agent's pipe: the engine lets only a person export or delete an old
+        // vault.
         if crate::prompt::interactive() {
             payload["clientInfo"] = json!({ "terminal": "yes" });
         }

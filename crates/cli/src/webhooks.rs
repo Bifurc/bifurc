@@ -191,16 +191,20 @@ pub(crate) fn format_time(secs: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
-/// `webhooks trigger <fixture> [--to <url>] [--name x] [--vault v [--secret KEY]] [--patch '<path>=<value>']`.
+/// `webhooks trigger <fixture> [--to <url>] [--name x] [--secret VAR] [--patch '<path>=<value>']`.
 fn trigger(ctx: &mut Context) -> Result<String> {
+    if ctx.args.has("vault") {
+        return Err(CliError::usage(
+            "--vault is gone with the vaults: the signing secret is an environment variable (bifurc env set dev \
+             STRIPE_WEBHOOK_SECRET=…), or the one --secret names",
+        ));
+    }
     ctx.accept(
         &[
             "to",
             "name",
-            "vault",
             "secret",
             "patch",
-            "passphrase-stdin",
             "body",
             "headers",
             "select",
@@ -215,10 +219,6 @@ fn trigger(ctx: &mut Context) -> Result<String> {
         1,
     )?;
     let wanted = need(ctx.args.positional(2), "the fixture's name (see: bifurc webhooks fixtures)")?;
-    let vault = ctx.args.flag("vault").map(str::to_string);
-    if vault.is_none() && ctx.args.flag("secret").is_some() {
-        return Err(CliError::usage("--secret needs --vault <vault> to read the secret from"));
-    }
     let mut patches = Vec::new();
     for patch in ctx.args.flags("patch") {
         let (path, value) = crate::select::patch_edit(patch).map_err(CliError::usage)?;
@@ -230,11 +230,6 @@ fn trigger(ctx: &mut Context) -> Result<String> {
         if let Some(value) = ctx.args.flag(flag) {
             payload[flag] = json!(value);
         }
-    }
-    if let Some(vault) = &vault {
-        // The engine reads the signing secret itself, so only the unsealing happens here.
-        crate::vault::unseal_named(ctx, &workspace, vault)?;
-        payload["vault"] = json!(vault);
     }
     let started = Instant::now();
     let mut sent = ctx.request("webhook.trigger", payload).map_err(|err| match err {
@@ -415,23 +410,19 @@ POST received
         assert_eq!(out.unwrap_err().code(), 2);
     }
 
-    /// Answers for a trigger: a vault, and the engine's reply to `webhook.trigger`.
+    /// Answers for a trigger: the engine's reply to `webhook.trigger`.
     fn triggering() -> Vec<Answer> {
-        vec![
-            ("config.get", Ok(config())),
-            ("vault.list", Ok(json!([{"id": "v1", "name": "hooks", "state": "unsealed"}]))),
-            ("webhook.trigger", Ok(json!({"status": 200, "headers": {}, "body": ""}))),
-        ]
+        vec![("config.get", Ok(config())), ("webhook.trigger", Ok(json!({"status": 200, "headers": {}, "body": ""})))]
     }
 
     #[test]
     fn trigger_asks_the_engine_and_prints_its_answer_as_before() {
-        let argv = ["webhooks", "trigger", "stripe", "--vault", "hooks", "--name", "s", "--patch", ".a.b[-1]=9"];
+        let argv = ["webhooks", "trigger", "stripe", "--secret", "HOOKS", "--name", "s", "--patch", ".a.b[-1]=9"];
         let (out, calls, _) = go(&argv, triggering(), vec![]);
         assert!(out.unwrap().starts_with("200 OK"));
         assert_eq!(
             payloads(&calls, "webhook.trigger"),
-            [json!({"workspaceId": "w1", "fixture": "stripe", "name": "s", "vault": "hooks",
+            [json!({"workspaceId": "w1", "fixture": "stripe", "name": "s", "secret": "HOOKS",
                 "patch": [{"path": ["a", "b", -1], "value": 9}]})]
         );
         let (_, calls, _) = go(&["webhooks", "trigger", "github.push", "--to", "http://h:1/x"], triggering(), vec![]);
@@ -439,7 +430,8 @@ POST received
             payloads(&calls, "webhook.trigger"),
             [json!({"workspaceId": "w1", "fixture": "github.push", "to": "http://h:1/x", "patch": []})]
         );
-        assert!(payloads(&calls, "vault.list").is_empty());
+        let (out, _, _) = go(&["webhooks", "trigger", "stripe", "--vault", "hooks"], triggering(), vec![]);
+        assert!(out.unwrap_err().to_string().contains("gone with the vaults"));
     }
 
     #[test]
@@ -452,7 +444,7 @@ POST received
             assert_eq!(go(&["webhooks", "trigger", "stripe"], answers, vec![]).0.unwrap_err().code(), exit);
         }
         let err = |argv: &[&str]| go(argv, triggering(), vec![]).0.unwrap_err();
-        assert_eq!(err(&["webhooks", "trigger", "stripe", "--secret", "K"]).code(), 2);
+        assert_eq!(err(&["webhooks", "trigger", "stripe", "--vault", "v"]).code(), 2);
         assert_eq!(err(&["webhooks", "trigger", "stripe", "--patch", "nope"]).code(), 2);
     }
 

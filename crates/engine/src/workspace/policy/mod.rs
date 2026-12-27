@@ -311,7 +311,7 @@ fn load(ws_id: &str) -> Loaded {
 // ---- deciding ----
 
 /// The host and path of `url`, and `url` as an error message may show it (no userinfo, query or fragment: a
-/// resolved vault secret can be in them).
+/// resolved secret can be in them).
 fn call_of(env: String, method: &str, url: &str) -> (Call, String) {
     let (host, path, shown) = match url::Url::parse(url) {
         Ok(mut parsed) => {

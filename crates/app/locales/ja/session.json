@@ -9,7 +9,6 @@
   "log.times_utc": "時刻は UTC",
   "log.waiting_for_messages": "メッセージを待機中",
   "log.messages_appear_here": "送受信されたメッセージは、ここに表示されます。",
-
   "connection.clear": "クリア",
   "connection.connect": "接続",
   "connection.disconnect": "切断",
@@ -19,7 +18,6 @@
   "connection.disconnect_failed": "切断できませんでした。{error}",
   "connection.empty_connected": "送受信したメッセージが、ここに表示されます。",
   "connection.empty_disconnected": "接続すると、ストリームを開始します。",
-
   "rest.name_placeholder": "リクエスト名",
   "rest.column_parameter": "パラメーター",
   "rest.column_header": "ヘッダー",
@@ -76,7 +74,6 @@
   "settings.default_is": "既定: {value}",
   "settings.no_timeout": "タイムアウトなし",
   "settings.timeout_value": "{ms} ms",
-
   "response.tab_body": "ボディ",
   "response.tab_headers": "ヘッダー ({count})",
   "response.tab_tests": "テスト",
@@ -109,7 +106,6 @@
   "response.idle_description": "リクエストを送信すると、返ってきた内容を確認できます。",
   "response.waiting": "レスポンスを待機しています…",
   "response.send_failed": "リクエストを送信できませんでした",
-
   "sse.body_placeholder": "リクエストボディ (POST ストリーム用)",
   "sse.open_failed": "ストリームを開けませんでした。",
   "sse.count_one": "{count} 件のイベント · 時刻は UTC",
@@ -118,14 +114,12 @@
   "sse.no_events": "イベントなし",
   "sse.empty_live": "サーバーが送信したイベントが、ここに表示されます。",
   "sse.empty_idle": "接続すると、受信を開始します。",
-
   "websocket.tab_message": "メッセージ",
   "websocket.name_placeholder": "接続名",
   "websocket.message_placeholder": "送信するメッセージ",
   "websocket.open_failed": "接続を開けませんでした。",
   "websocket.send_failed": "メッセージを送信できませんでした。",
   "websocket.send_failed_title": "メッセージを送信できませんでした",
-
   "socketio.tab_listeners": "リスナー",
   "socketio.tab_auth": "認証",
   "socketio.tab_settings": "設定",
@@ -155,7 +149,6 @@
   "socketio.empty_nothing_heard": "受信するイベントがありません。リスナータブでイベントを追加すると、サーバーが送信する内容を確認できます。",
   "socketio.empty_connected": "送受信したイベントが、ここに表示されます。",
   "socketio.empty_disconnected": "接続すると、イベントの送受信を開始します。",
-
   "protocol.endpoint": "エンドポイント",
   "protocol.operation": "オペレーション",
   "protocol.operation_placeholder": "オペレーション名 (任意)",
@@ -173,10 +166,8 @@
   "protocol.webhook_url": "URL",
   "protocol.webhook_url_placeholder": "https://api.example.test/webhooks/stripe",
   "protocol.payload": "ペイロード",
-  "protocol.vault": "署名用の保管庫",
-  "protocol.vault_placeholder": "保管庫の名前(空欄: 署名なし)",
-  "protocol.secret": "シークレット",
-  "protocol.secret_placeholder": "プロバイダーの既定値",
+  "protocol.secret": "シークレットの変数",
+  "protocol.secret_placeholder": "環境変数 (空欄: 署名なし)",
   "protocol.signature_header": "署名ヘッダー",
   "protocol.signature_header_placeholder": "genericのみ(例: X-Signature)",
   "protocol.template": "サンプルイベント",
@@ -220,7 +211,6 @@
   "protocol.server_streaming": "サーバーストリーミング",
   "protocol.client_streaming": "クライアントストリーミング",
   "protocol.bidi_streaming": "双方向ストリーミング",
-
   "mcp.call_tool": "ツールを呼び出す",
   "mcp.get_prompt": "プロンプトを取得",
   "mcp.read_resource": "リソースを読み取る",
@@ -266,7 +256,6 @@
   "mcp.lines_other": "{count} 行",
   "mcp.waiting": "{count} 件待機中",
   "mcp.failed": "{count} 件失敗",
-
   "schema.tab": "スキーマ",
   "schema.fetch": "スキーマを取得",
   "schema.refresh": "スキーマを更新",

@@ -119,39 +119,27 @@ fn durations() {
     }
 }
 
-#[test]
-fn the_secret_is_the_named_one_the_only_one_or_jwt_key() {
-    let s = |pairs: &[(&str, &str)]| pairs.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect::<Vec<_>>();
-    assert_eq!(choose(&s(&[("A", "1")]), "v", None).unwrap(), "1");
-    assert_eq!(choose(&s(&[("A", "1"), ("JWT_KEY", "2")]), "v", None).unwrap(), "2");
-    assert_eq!(choose(&s(&[("A", "1"), ("B", "2")]), "v", Some("B")).unwrap(), "2");
-    let many = s(&[("A", "1"), ("B", "2")]);
-    let err = choose(&many, "v", None).unwrap_err();
-    assert_eq!((err.code, err.message.contains("A, B")), (ErrorCode::BadRequest, true));
-    assert_eq!(choose(&many, "v", Some("C")).unwrap_err().code, ErrorCode::NotFound);
-}
-
 async fn call(registry: &Arc<CommandRegistry>, action: &str, payload: Value) -> Result<Value> {
     registry.invoke(action, payload, CommandContext { registry: registry.clone(), session: None }).await
 }
 
+/// Sets variables of the workspace's environment.
+fn set_env(ws: &str, pairs: &[(&str, &str)]) {
+    let set: Vec<(String, String)> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    crate::env::apply_variable_changes(ws, &set, &[]);
+}
+
 #[tokio::test]
-async fn the_command_signs_with_a_vault_secret_and_refuses_a_sealed_vault() {
+async fn the_command_signs_with_an_environment_variable_or_a_given_key() {
     let root = scratch_data_root();
     let ws = root.ws_id;
     let mut registry = CommandRegistry::new();
-    crate::vault::register(&mut registry);
     register(&mut registry);
     let registry = Arc::new(registry);
-
-    let new_vault = json!({"workspaceId": ws, "name": "jwt_dev", "passphrase": "correct horse"});
-    let created = call(&registry, "vault.create", new_vault).await.unwrap();
-    let id = created["id"].clone();
-    let set = |name: &str, value: &str| json!({"workspaceId": ws, "id": id, "name": name, "value": value});
-    call(&registry, "vault.setSecret", set("JWT_KEY", "dev-signing-key")).await.unwrap();
+    set_env(ws, &[("JWT_KEY", "dev-signing-key")]);
 
     let mint = |extra: Value| {
-        let mut p = json!({"workspaceId": ws, "vault": "JWT_DEV", "claims": {"role": "admin"}});
+        let mut p = json!({"workspaceId": ws, "claims": {"role": "admin"}});
         p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         p
     };
@@ -169,19 +157,18 @@ async fn the_command_signs_with_a_vault_secret_and_refuses_a_sealed_vault() {
     assert_eq!(five["claims"]["exp"].as_i64().unwrap() - five["claims"]["iat"].as_i64().unwrap(), 300);
     assert_eq!(five["alg"], "HS512");
 
-    call(&registry, "vault.setSecret", set("OTHER", "another-key")).await.unwrap();
-    assert!(call(&registry, "jwt.mint", mint(json!({"secret": "OTHER"}))).await.is_ok());
+    set_env(ws, &[("OTHER", "another-key")]);
+    let other = call(&registry, "jwt.mint", mint(json!({"secret": "OTHER"}))).await.unwrap();
+    assert!(verified(other["token"].as_str().unwrap(), "another-key"));
+    let given = call(&registry, "jwt.mint", mint(json!({"key": "given-key"}))).await.unwrap();
+    assert!(verified(given["token"].as_str().unwrap(), "given-key"));
     let missing = call(&registry, "jwt.mint", mint(json!({"secret": "NOPE"}))).await;
     assert_eq!(missing.unwrap_err().code, ErrorCode::NotFound);
     let not_object = call(&registry, "jwt.mint", mint(json!({"claims": 5}))).await;
     assert_eq!(not_object.unwrap_err().code, ErrorCode::BadRequest);
-    let nope = call(&registry, "jwt.mint", json!({"workspaceId": ws, "vault": "nope"})).await;
-    assert_eq!(nope.unwrap_err().code, ErrorCode::NotFound);
-
-    call(&registry, "vault.seal", json!({"workspaceId": ws, "id": id})).await.unwrap();
-    let sealed = call(&registry, "jwt.mint", mint(json!({}))).await.unwrap_err();
-    assert_eq!(sealed.code, ErrorCode::Forbidden);
-    assert_eq!(sealed.details.unwrap()["reason"], "vault_sealed");
+    // Vaults were removed: naming one says what to do instead.
+    let vault = call(&registry, "jwt.mint", mint(json!({"vault": "dev"}))).await.unwrap_err();
+    assert!(vault.message.contains("vaults were removed"), "{}", vault.message);
 }
 
 // ── {{$jwt …}} ──────────────────────────────────────────────────────────────────────────────────────────
@@ -240,31 +227,19 @@ fn verified(token: &str, key: &str) -> bool {
         == signature
 }
 
-async fn new_vault(registry: &Arc<CommandRegistry>, ws: &str, name: &str, secrets: &[(&str, &str)]) -> Value {
-    let new = json!({"workspaceId": ws, "name": name, "passphrase": "correct horse"});
-    let created = call(registry, "vault.create", new).await.unwrap();
-    for (secret, value) in secrets {
-        let set = json!({"workspaceId": ws, "id": created["id"], "name": secret, "value": value});
-        call(registry, "vault.setSecret", set).await.unwrap();
-    }
-    created["id"].clone()
-}
-
 fn echoed_headers(sent: &Value) -> Value {
     let body = crate::utils::replay::decode_base64_lenient(sent["body"].as_str().unwrap());
     serde_json::from_slice::<Value>(&body).unwrap()["headers"].clone()
 }
 
 #[tokio::test]
-async fn the_variable_picks_its_vault_and_reports_what_it_cannot_do() {
+async fn the_variable_signs_with_its_environment_variable_and_reports_what_it_cannot_do() {
     let root = scratch_data_root();
     let ws = root.ws_id;
     let mut registry = CommandRegistry::new();
-    crate::vault::register(&mut registry);
     crate::env::register(&mut registry);
     let registry = Arc::new(registry);
-    let env = crate::env::load_merged_environment(ws);
-    let resolve = |text: &str| crate::env::resolve_vars(text, env.as_ref());
+    let resolve = |text: &str| crate::env::resolve_vars(text, crate::env::load_merged_environment(ws).as_ref());
     let reason = |text: &str| {
         let mut warnings = Vec::new();
         assert_eq!(expand(ws, text, None, &mut warnings), text);
@@ -272,10 +247,10 @@ async fn the_variable_picks_its_vault_and_reports_what_it_cannot_do() {
         warnings.remove(0)
     };
 
-    assert!(reason("{{$jwt}}").starts_with("{{$jwt}}: no vault holds a JWT_KEY"));
-    let first = new_vault(&registry, ws, "first", &[("JWT_KEY", "key-one"), ("OTHER", "key-other")]).await;
+    assert!(reason("{{$jwt}}").starts_with("{{$jwt}}: no environment variable JWT_KEY holds a key"));
+    set_env(ws, &[("JWT_KEY", "key-one"), ("OTHER", "key-other")]);
     let token = resolve("{{$jwt role=admin sub=42 id=\"7\" admin=true tags=[1,2] kid=k1 exp=5m}}");
-    assert!(verified(&token, "key-one"), "the only vault with JWT_KEY signs");
+    assert!(verified(&token, "key-one"), "JWT_KEY signs");
     let (claims, header) = (payload(&token), header_of(&token));
     assert_eq!((&claims["role"], &claims["sub"], &claims["id"]), (&json!("admin"), &json!(42), &json!("7")));
     assert_eq!((&claims["admin"], &claims["tags"]), (&json!(true), &json!([1, 2])));
@@ -285,33 +260,20 @@ async fn the_variable_picks_its_vault_and_reports_what_it_cannot_do() {
     let default = payload(&resolve("{{$jwt}}"));
     assert_eq!(default["exp"].as_u64().unwrap() - default["iat"].as_u64().unwrap(), 900);
     assert!(payload(&resolve("{{$jwt exp=none}}")).get("exp").is_none());
-    assert!(verified(&resolve("{{$jwt vault=first secret=OTHER}}"), "key-other"));
+    assert!(verified(&resolve("{{$jwt secret=OTHER}}"), "key-other"));
     let both = resolve("a {{$jwt name=\"John Doe\"}} b {{$jwt}} {{x}}");
     assert!(both.starts_with("a ") && both.ends_with(" {{x}}") && !both.contains("{{$jwt"), "{both}");
 
-    let second = new_vault(&registry, ws, "second", &[("JWT_KEY", "key-two")]).await;
-    assert!(reason("{{$jwt}}").contains("several unsealed vaults hold JWT_KEY (first, second)"));
-    assert!(verified(&resolve("{{$jwt vault=second}}"), "key-two"));
-    assert!(reason("{{$jwt vault=nope}}").contains("no vault named \"nope\""));
-    assert!(reason("{{$jwt vault=first secret=NOPE}}").contains("NOPE"));
+    assert!(reason("{{$jwt secret=NOPE}}").contains("NOPE"));
+    assert!(reason("{{$jwt vault=first}}").contains("vaults were removed"));
     assert!(reason("{{$jwt exp=soon}}").contains("exp is 30s"));
-    assert!(reason("{{$jwt vault=first alg=RS256}}").contains("PEM"));
+    assert!(reason("{{$jwt alg=RS256}}").contains("PEM"));
     assert!(reason("{{$jwt role}}").contains("expected key=value"));
-
-    call(&registry, "vault.seal", json!({"workspaceId": ws, "id": first})).await.unwrap();
-    assert!(verified(&resolve("{{$jwt}}"), "key-two"), "a sealed vault is not a candidate");
-    assert!(reason("{{$jwt vault=first}}").contains("vault \"first\" is sealed (bifurc vault unseal first)"));
-    call(&registry, "vault.seal", json!({"workspaceId": ws, "id": second})).await.unwrap();
-    assert!(reason("{{$jwt}}").contains("holds JWT_KEY but is sealed (bifurc vault unseal first)"));
 
     // Without a workspace (an environment without one, none at all, env.resolveText) it stays as written.
     let blank = json!({ "variables": [], "workspaceId": "" });
     assert_eq!(crate::env::resolve_vars("{{$jwt}}", Some(&blank)), "{{$jwt}}");
     assert_eq!(crate::env::resolve_vars("{{$jwt}}", None), "{{$jwt}}");
-    call(&registry, "vault.unseal", json!({"workspaceId": ws, "id": second, "passphrase": "correct horse"}))
-        .await
-        .unwrap();
-    assert!(verified(&resolve("{{$jwt}}"), "key-two"));
     let params = json!({"workspaceId": ws, "text": "{{$jwt}} {{random.uuid}}"});
     let text = call(&registry, "env.resolveText", params).await.unwrap();
     let text = text["text"].as_str().unwrap();
@@ -319,14 +281,13 @@ async fn the_variable_picks_its_vault_and_reports_what_it_cannot_do() {
 }
 
 #[tokio::test]
-async fn a_send_without_an_environment_mints_into_the_wire_header_only() {
+async fn a_send_mints_into_the_wire_header_only() {
     let root = scratch_data_root();
     let ws = root.ws_id;
     let mut registry = CommandRegistry::new();
-    crate::vault::register(&mut registry);
     crate::rest::register(&mut registry);
     let registry = Arc::new(registry);
-    let id = new_vault(&registry, ws, "dev", &[("JWT_KEY", "wire-key")]).await;
+    set_env(ws, &[("JWT_KEY", "wire-key")]);
     let base = crate::rest::test_server::start(Default::default()).await;
     let send = || {
         let params = json!({"workspaceId": ws, "request": {"method": "GET", "url": format!("{base}/me"), "body": "",
@@ -341,14 +302,14 @@ async fn a_send_without_an_environment_mints_into_the_wire_header_only() {
     let claims = payload(bearer);
     assert_eq!((&claims["role"], &claims["name"]), (&json!("admin"), &json!("John Doe")));
     assert_eq!(claims["exp"].as_u64().unwrap() - claims["iat"].as_u64().unwrap(), 300);
-    // What comes back to the client names the placeholder, as it does for a vault reference.
+    // What comes back to the client names the placeholder, not the token.
     assert_eq!(sent["request"]["headers"]["Authorization"], "Bearer {{$jwt role=admin name=\"John Doe\" exp=5m}}");
     assert!(sent.get("warnings").is_none());
 
-    call(&registry, "vault.seal", json!({"workspaceId": ws, "id": id})).await.unwrap();
+    crate::env::apply_variable_changes(ws, &[], &["JWT_KEY".to_string()]);
     let sent = send().await.unwrap();
     assert!(echoed_headers(&sent)["authorization"].as_str().unwrap().contains("{{$jwt role=admin"));
     let warnings = sent["warnings"].as_array().unwrap();
     assert_eq!(warnings.len(), 1);
-    assert!(warnings[0].as_str().unwrap().starts_with("{{$jwt}}: vault \"dev\" holds JWT_KEY but is sealed"));
+    assert!(warnings[0].as_str().unwrap().starts_with("{{$jwt}}: no environment variable JWT_KEY"));
 }
