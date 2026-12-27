@@ -1,5 +1,5 @@
 //! `devservice.*`: dev servers the engine runs for the CLI. A definition is a file in the workspace
-//! (`devservices/<name>.json`: `{name, cmd, port?, cwd?, vault?, env?}`); a started service is a process tree the
+//! (`devservices/<name>.json`: `{name, cmd, port?, cwd?, env?}`); a started service is a process tree the
 //! engine supervises, with the last lines of its output in memory. Processes end with the engine (Windows: the
 //! job object; unix: the process group, when the runtime drops its tasks). Which services run is written down
 //! (`dev-services.json` beside `app.json`, names only, never secrets), so the next engine starts them again
@@ -163,7 +163,7 @@ pub async fn stop_all() {
 }
 
 /// Start again the services that ran when the engine last stopped. One that cannot start (its definition or
-/// workspace gone, its port held, its vault sealed) is crossed out; what happened to each is returned as a line
+/// workspace gone, its port held, an old vault in it) is crossed out; what happened to each is returned as a line
 /// for the log. A port still held by the engine that is going away is waited for a few seconds.
 pub async fn restore(registry: Arc<CommandRegistry>) -> Vec<String> {
     let mut notes = Vec::new();
@@ -491,8 +491,20 @@ fn bind_mapping(registry: Arc<CommandRegistry>, workspace: String, name: String,
     });
 }
 
+/// A service an older version defined with `vault`: its secrets came from the vault, which is gone.
+fn vault_removed() -> EngineError {
+    EngineError::bad_request(
+        "vaults were removed from Bifurc, so a service no longer reads its secrets from one: give them with --env, \
+         or start the command through your secret manager (e.g. --cmd \"op run -- npm run dev\")",
+    )
+    .keyed("devservice.vault_removed", json!({}))
+}
+
 async fn start(params: &Value, registry: &Arc<CommandRegistry>) -> Result<Value> {
     let def = definition(params)?;
+    if def["vault"].as_str().is_some_and(|v| !v.is_empty()) {
+        return Err(vault_removed());
+    }
     if let Some(run) = run_of(params)
         && lock(&run).running
     {
@@ -517,15 +529,8 @@ async fn start(params: &Value, registry: &Arc<CommandRegistry>) -> Result<Value>
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
-    // The vault's secrets come with the call (the CLI) or from the unsealed vault (the app, which is never given
-    // secret values), and are never kept.
-    for (key, value) in def["env"].as_object().into_iter().chain(params["secrets"].as_object()).flatten() {
+    for (key, value) in def["env"].as_object().into_iter().flatten() {
         command.env(key, value.as_str().unwrap_or_default());
-    }
-    if let Some(vault) = def["vault"].as_str().filter(|v| !v.is_empty() && params["secrets"].is_null()) {
-        for (key, value) in crate::vault::secrets_by_name(str_of(params, "workspaceId"), vault).await? {
-            command.env(key, value);
-        }
     }
     let mut child =
         wrap.spawn().map_err(|e| EngineError::upstream(format!("Cannot start \"{}\": {e}", str_of(&def, "cmd"))))?;
@@ -619,7 +624,10 @@ pub fn register(registry: &mut CommandRegistry) {
             return Err(EngineError::bad_request("A service needs a command."));
         }
         let mut def = json!({ "name": name, "cmd": str_of(&params, "cmd") });
-        for key in ["port", "cwd", "vault", "env", "logFile"] {
+        if params["vault"].as_str().is_some_and(|v| !v.is_empty()) {
+            return Err(vault_removed());
+        }
+        for key in ["port", "cwd", "env", "logFile"] {
             if !params[key].is_null() {
                 def[key] = params[key].clone();
             }
@@ -787,40 +795,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_service_without_secrets_in_the_call_reads_its_unsealed_vault() {
+    async fn a_service_with_a_vault_is_refused_now_that_vaults_are_gone() {
         let root = scratch_data_root();
         let mut registry = CommandRegistry::new();
         register(&mut registry);
-        crate::vault::register(&mut registry);
         let (registry, ws) = (Arc::new(registry), root.ws_id);
-        let vault = call(
-            &registry,
-            "vault.create",
-            json!({"workspaceId": ws, "name": "keys", "passphrase": "correct horse battery"}),
-        )
-        .await
-        .unwrap();
-        let id = vault["id"].clone();
-        let secret = json!({"workspaceId": ws, "id": id, "name": "API_KEY", "value": "key-123456"});
-        call(&registry, "vault.setSecret", secret).await.unwrap();
-        let cmd = if cfg!(windows) { "echo %API_KEY%" } else { "echo $API_KEY" };
-        let define = json!({"workspaceId": ws, "name": "vaulted", "cmd": cmd, "vault": "keys"});
-        call(&registry, "devservice.define", define).await.unwrap();
+        let define = json!({"workspaceId": ws, "name": "vaulted", "cmd": "echo hi", "vault": "keys"});
+        let refused = call(&registry, "devservice.define", define).await.unwrap_err();
+        assert!(refused.message.contains("vaults were removed"), "{}", refused.message);
+        // One an older version defined says so when it is started, rather than starting without its secrets.
+        let file = crate::workspace::fs::entity_dir(ws, "devservices").join("vaulted.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, json!({"name": "vaulted", "cmd": "echo hi", "vault": "keys"}).to_string()).unwrap();
         let named = json!({"workspaceId": ws, "name": "vaulted"});
-        call(&registry, "devservice.up", named.clone()).await.unwrap();
-        let mut text = Value::Null;
-        for _ in 0..100 {
-            text = call(&registry, "devservice.logs", named.clone()).await.unwrap()["lines"][0]["text"].clone();
-            if !text.is_null() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        assert_eq!(text, "key-123456");
-        // Sealed, the engine has no secrets to give and refuses to start it without them.
-        call(&registry, "vault.seal", json!({"workspaceId": ws, "id": id})).await.unwrap();
-        assert!(call(&registry, "devservice.up", named.clone()).await.is_err());
-        call(&registry, "devservice.remove", named).await.unwrap();
+        let refused = call(&registry, "devservice.up", named).await.unwrap_err();
+        assert!(refused.message.contains("vaults were removed"), "{}", refused.message);
     }
 
     #[tokio::test]

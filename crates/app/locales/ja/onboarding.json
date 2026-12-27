@@ -8,7 +8,6 @@
   "stage.proxies.label": "プロキシ",
   "stage.workspace.label": "ワークスペース",
   "stage.capture.label": "キャプチャ",
-
   "stage.language.title": "言語",
   "stage.language.description": "Bifurc の表示言語を選択してください。後から設定で変更できます。",
   "stage.terms.title": "利用規約",
@@ -27,26 +26,21 @@
   "stage.proxies.description": "Bifurc の 2 つのプロキシが待ち受けるポートです。",
   "stage.workspace.title": "最初のワークスペースを設定",
   "stage.workspace.description": "ワークスペースには、リクエスト、モック、マッピング、環境が保存されます。",
-
   "language.row.title": "言語",
   "language.row.description": "すべてのラベル、メッセージ、ボタンの言語です。",
-
   "preferences.theme.title": "カラーテーマ",
   "preferences.theme.description": "各テーマはライトまたはダークです。",
   "preferences.theme.dark": "ダーク",
   "preferences.theme.light": "ライト",
   "preferences.size.title": "インターフェースのサイズ",
   "preferences.size.description": "テキスト、余白、コントロールをまとめて拡大縮小します。",
-
   "action.accept": "同意して続行",
   "action.continue_anyway": "このまま続行",
   "action.finish": "完了",
   "action.continue": "続行",
   "action.back": "戻る",
-
   "waiting.starting": "起動中",
   "waiting.finishing": "セットアップを完了しています",
-
   "proxy.reverse": "リバースプロキシ",
   "proxy.forward": "フォワードプロキシ",
   "problem.server_start": "{name}をポート {port} で起動できませんでした: {error}。",
@@ -54,19 +48,15 @@
   "problem.ports_differ": "2 つのプロキシには異なるポートが必要です。",
   "problem.choose_other": "{problem} 別のポートを選択するか、このまま続行して後から設定で変更してください。",
   "problem.low_ports_refused": "{problem} Bifurc は {reserved} 未満のポートの使用を許可されませんでした: {why}。別のポートを選択するか、このまま続行して後から設定で変更してください。",
-
   "error.start_proxies": "プロキシを起動できませんでした。{message}",
   "error.accepted": "同意を記録できませんでした。{message}",
   "error.finish": "セットアップを完了できませんでした。{message}",
-
   "terms.body": "利用規約は、お客様と Bifurc との間の合意であり、提供内容と提供されない内容、責任の所在を定めています。続行する前にお読みください。",
   "terms.link_label": "利用規約の全文:",
   "terms.accept_label": "利用規約を読み、同意します",
-
   "privacy.body": "ワークスペース、リクエスト、キャプチャしたトラフィックは、このコンピューター上にとどまります。Bifurc には分析機能がなく、お客様や操作に関する情報は一切送信しません。1 日に 1 回 GitHub に新しいリリースがあるかを確認します (設定でオフにできます)。それ以外で GitHub に接続するのは、同期のためにサインインしたときだけです。",
   "privacy.link_label": "プライバシーポリシーの全文:",
   "privacy.accept_label": "プライバシーポリシーを読み、同意します",
-
   "overview.requests.title": "リクエスト",
   "overview.requests.description": "REST、GraphQL、gRPC、SOAP、WebSocket のリクエストを、1 件ずつ、またはフォルダー単位で実行できます。",
   "overview.mocks.title": "モック",
@@ -75,11 +65,10 @@
   "overview.mappings.description": "ローカルサービスに名前を付けます。api.localhost でポート 3000 のサービスに接続できます。",
   "overview.proxy_rules.title": "プロキシルールとキャプチャ",
   "overview.proxy_rules.description": "ブラウザーやツールをフォワードプロキシ経由にして、トラフィックのリダイレクト、モック、記録を行います。",
-  "overview.environments.title": "環境と保管庫",
-  "overview.environments.description": "環境ごとに変数を管理し、シークレットはパスフレーズで封印して保管します。",
+  "overview.environments.title": "環境",
+  "overview.environments.description": "環境ごとに変数 (シークレットを含む) を管理します。",
   "overview.workspaces.title": "ワークスペース",
   "overview.workspaces.description": "保存したものはすべて、履歴付きでワークスペース内のファイルになります。GitHub との同期は任意です。",
-
   "https.certificate.in_place": "証明書が設定されています。",
   "https.certificate.none": "証明書はまだありません。",
   "https.regenerate": "再生成",
@@ -98,14 +87,11 @@
   "https.trust.description": "証明書を信頼するルートに追加し、傍受したサイトを警告なしで開けるようにします。Firefox は独自のストアを使用するため、そこに証明書をインポートする必要があります。",
   "https.intercept.title": "HTTPS を傍受",
   "https.intercept.description": "フォワードプロキシ経由の HTTPS トラフィックを復号し、ルール、モック、キャプチャを適用できるようにします。",
-
   "listener.running": "ポート {port} で実行中",
   "listener.stopped": "停止中",
   "listener.stop": "停止",
   "listener.start": "開始",
-
   "port.title": "ポート",
-
   "reverse.title": "リバースプロキシ",
   "reverse.description": ".localhost の名前を受け付け、それぞれをマッピング先に転送します。",
   "reverse.port_description": "{plain} のようにポートなしで使える名前にするには、{port} のままにしてください。それ以外のポートでは、{example} のように、すべてのアドレスにそのポートが必要です。",
@@ -113,12 +99,10 @@
   "reverse.port_names_need": "リバースプロキシが {port} の間、名前にはポートが必要です",
   "reverse.permission_title": "ポート {port} には権限が必要です",
   "reverse.permission_note": "Linux では、許可されたプログラムだけが {reserved} 未満のポートで待ち受けできます。Bifurc のエンジンがまだ許可されていない場合、続行するとパスワードの入力を求められます。拒否すると、ポート {port} は閉じたままになります。8000 など、{reserved} 以上のポートには権限は不要です。",
-
   "forward.title": "フォワードプロキシ",
   "forward.description": "ブラウザーやツールをこのプロキシに向けると、そのトラフィックにプロキシルール、モック、キャプチャが適用されます。",
   "forward.address_known": "ブラウザーやツールに指定するプロキシのアドレスは http://localhost:{port} です。",
   "forward.address_unknown": "ブラウザーやツールに指定するプロキシのアドレスは、このポートを使用します。",
-
   "proxies.takes_effect": "プロキシの実行中は、新しいポートがすぐに反映されます。",
   "proxies.not_started": "どちらのプロキシもまだ起動していません。続行すると、これらのポートで両方が起動し、以降は Bifurc と一緒に起動します。"
 }

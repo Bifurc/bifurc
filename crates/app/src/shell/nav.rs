@@ -148,9 +148,9 @@ impl Shell {
             _ => screen.count(config),
         };
         if screen == Screen::Vaults {
-            let beta = t("vaults.beta_tag");
+            let removed = t("vaults.removed_tag");
             return item.suffix(move |_, cx| {
-                h_flex().gap_1().child(Tag::warning().small().child(beta)).children(
+                h_flex().gap_1().child(Tag::warning().small().child(removed)).children(
                     count.map(|n| div().text_xs().text_color(cx.theme().muted_foreground).child(n.to_string())),
                 )
             });
@@ -248,11 +248,18 @@ impl Shell {
     pub(super) fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let collapsed = Preferences::global(cx).sidebar_collapsed;
         let config = self.model.read(cx).config().clone();
+        let has_old_vaults = !self.model.read(cx).vaults().is_empty();
         let groups: Vec<SidebarGroup<SidebarMenu>> = GROUPS
             .iter()
             .map(|(label, screens)| {
                 SidebarGroup::new(t(label)).child(
-                    SidebarMenu::new().children(screens.iter().map(|screen| self.nav_item(*screen, &config, cx))),
+                    SidebarMenu::new().children(
+                        screens
+                            .iter()
+                            // Old vaults is there only while the workspace has one: vaults were removed.
+                            .filter(|screen| **screen != Screen::Vaults || has_old_vaults)
+                            .map(|screen| self.nav_item(*screen, &config, cx)),
+                    ),
                 )
             })
             .collect();

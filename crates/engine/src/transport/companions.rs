@@ -13,7 +13,7 @@ use crate::{kernel::SessionIdentity, utils::id::now_ms};
 pub const COMPANION_CLIENT: &str = "bifurc-extension";
 
 /// The `clientInfo` members kept, all strings. Anything else a client sends is dropped.
-/// `terminal` is the command line's: `yes` when it runs at a terminal (see `vault::require_person`).
+/// `terminal` is the command line's: `yes` when it runs at a terminal (see `vault::require_person`: only a person exports an old vault).
 const INFO_KEYS: [&str; 8] =
     ["browser", "browserVersion", "os", "arch", "extensionId", "userAgent", "language", "terminal"];
 

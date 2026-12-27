@@ -187,14 +187,20 @@ fn object_flag(ctx: &Context, name: &str) -> Result<Option<Value>> {
     }
 }
 
-/// `jwt mint [--claims '<json>'] [--exp 5m|none] --key-from-vault <vault> [--secret K] [--alg A] [--header '<json>']`.
+/// `jwt mint [--claims '<json>'] [--exp 5m|none] [--secret VAR | --key-stdin] [--alg A] [--header '<json>']`.
 fn mint(ctx: &mut Context) -> Result<String> {
-    ctx.accept(&["claims", "exp", "key-from-vault", "secret", "alg", "header", "passphrase-stdin"], 0)?;
-    let Some(vault) = ctx.args.flag("key-from-vault").map(str::to_string) else {
-        return Err(CliError::usage("jwt mint needs --key-from-vault <vault>: the vault whose secret signs the token"));
-    };
+    if ctx.args.has("key-from-vault") {
+        return Err(CliError::usage(
+            "--key-from-vault is gone with the vaults: the key is the environment variable JWT_KEY (bifurc env set \
+             dev JWT_KEY=…), or the one --secret names, or --key-stdin",
+        ));
+    }
+    ctx.accept(&["claims", "exp", "secret", "key-stdin", "alg", "header"], 0)?;
     let (claims, header) = (object_flag(ctx, "claims")?, object_flag(ctx, "header")?);
-    let mut payload = json!({ "vault": vault });
+    let mut payload = json!({});
+    if ctx.args.has("key-stdin") {
+        payload["key"] = json!(crate::prompt::stdin_line()?);
+    }
     for (key, value) in [("claims", claims), ("header", header)] {
         if let Some(value) = value {
             payload[key] = value;
@@ -207,10 +213,10 @@ fn mint(ctx: &mut Context) -> Result<String> {
     }
     let workspace = workspace_id(ctx)?;
     payload["workspaceId"] = json!(workspace);
-    crate::vault::unseal_named(ctx, &workspace, &vault)?;
     // A bad exp, alg or secret choice is the caller's mistake: a usage error, not a failed run.
     let minted = ctx.request("jwt.mint", payload).map_err(|err| match err {
         CliError::Engine { code, message } if code == "BAD_REQUEST" => CliError::usage(message),
+        CliError::Engine { code, message } if code == "NOT_FOUND" => CliError::not_found(message),
         other => other,
     })?;
     Ok(ctx.print(&minted, || minted["token"].as_str().unwrap_or_default().to_string()))
@@ -352,55 +358,50 @@ mod tests {
         assert_eq!(err.code(), 3);
     }
 
-    fn vault_engine(state: &str) -> Vec<Answer> {
+    fn mint_engine() -> Vec<Answer> {
         vec![
             ("config.get", Ok(config())),
-            ("vault.list", Ok(json!([{"id": "a1", "name": "jwt_dev", "state": state, "secrets": ["JWT_KEY"]}]))),
-            ("vault.unseal", Ok(json!({"id": "a1", "state": "unsealed"}))),
             ("jwt.mint", Ok(json!({"token": "tok.en.sig", "alg": "HS256", "header": {}, "claims": {"role": "admin"}}))),
         ]
     }
 
     #[test]
     fn mint_prints_only_the_token_and_passes_the_options_on() {
-        let argv = ["jwt", "mint", "--key-from-vault", "jwt_dev", "--claims", r#"{"role":"admin"}"#, "--exp", "5m"];
-        let (out, calls) = go(&argv, vault_engine("unsealed"));
+        let argv = ["jwt", "mint", "--secret", "DEV_KEY", "--claims", r#"{"role":"admin"}"#, "--exp", "5m"];
+        let (out, calls) = go(&argv, mint_engine());
         assert_eq!(out.unwrap(), "tok.en.sig");
         assert_eq!(
             payloads(&calls, "jwt.mint"),
-            [json!({"workspaceId": "w1", "vault": "jwt_dev", "claims": {"role": "admin"}, "exp": "5m"})]
+            [json!({"workspaceId": "w1", "secret": "DEV_KEY", "claims": {"role": "admin"}, "exp": "5m"})]
         );
-        assert!(payloads(&calls, "vault.unseal").is_empty());
-        let json_out = go(&[&argv[..], &["--json"]].concat(), vault_engine("unsealed")).0.unwrap();
+        let (_, calls) = go(&["jwt", "mint"], mint_engine());
+        assert_eq!(payloads(&calls, "jwt.mint"), [json!({"workspaceId": "w1"})]);
+        let json_out = go(&[&argv[..], &["--json"]].concat(), mint_engine()).0.unwrap();
         assert_eq!(serde_json::from_str::<Value>(&json_out).unwrap()["claims"]["role"], "admin");
     }
 
     #[test]
-    fn mint_needs_a_vault_and_an_object_and_a_sealed_vault_needs_a_human() {
-        let (out, calls) = go(&["jwt", "mint", "--claims", "{}"], vault_engine("unsealed"));
-        assert_eq!(out.unwrap_err().code(), 2);
+    fn mint_needs_an_object_and_says_the_vault_flag_is_gone() {
+        let (out, calls) = go(&["jwt", "mint", "--key-from-vault", "jwt_dev"], mint_engine());
+        let err = out.unwrap_err();
+        assert_eq!(err.code(), 2);
+        assert!(err.to_string().contains("gone with the vaults"), "{err}");
         assert!(calls.is_empty());
         for bad in ["[1]", "nope", "5"] {
-            let (out, calls) = go(&["jwt", "mint", "--key-from-vault", "v", "--claims", bad], vault_engine("unsealed"));
+            let (out, calls) = go(&["jwt", "mint", "--claims", bad], mint_engine());
             assert_eq!(out.unwrap_err().code(), 2, "{bad}");
             assert!(payloads(&calls, "jwt.mint").is_empty());
         }
-        if crate::prompt::interactive() || std::env::var_os("BIFURC_VAULT_PASSPHRASE").is_some() {
-            return;
-        }
-        let (out, calls) = go(&["jwt", "mint", "--key-from-vault", "jwt_dev"], vault_engine("sealed"));
-        assert_eq!(out.unwrap_err().code(), 6);
-        assert!(payloads(&calls, "jwt.mint").is_empty());
     }
 
     #[test]
     fn an_engine_bad_request_is_a_usage_error() {
-        let mut answers = vault_engine("unsealed");
+        let mut answers = mint_engine();
         answers.insert(
             0,
             ("jwt.mint", Err(CliError::Engine { code: "BAD_REQUEST".into(), message: "exp is 30s, 5m".into() })),
         );
-        let err = go(&["jwt", "mint", "--key-from-vault", "jwt_dev", "--exp", "x"], answers).0.unwrap_err();
+        let err = go(&["jwt", "mint", "--exp", "x"], answers).0.unwrap_err();
         assert_eq!((err.code(), err.to_string().as_str()), (2, "exp is 30s, 5m"));
     }
 }

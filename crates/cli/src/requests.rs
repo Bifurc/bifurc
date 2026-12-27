@@ -899,7 +899,7 @@ fn describe(ty: &RequestType, entity: &Value, folder: &str) -> String {
     lines.join("\n")
 }
 
-/// The `{{name}}`s a saved request uses (in its URL, headers and body), first use first; generators and vault
+/// The `{{name}}`s a saved request uses (in its URL, headers and body), first use first; generators and dotted
 /// references are not names.
 fn variables_used(ty: &RequestType, entity: &Value) -> Vec<String> {
     let mut texts = vec![text(entity, ty.url_key)];

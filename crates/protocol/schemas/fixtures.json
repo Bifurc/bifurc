@@ -262,8 +262,7 @@
    "ids": [
     "log-1"
    ],
-   "secrets": "vault",
-   "vaultId": "v1",
+   "secrets": "environment",
    "cookiesToJar": false,
    "flow": true,
    "folderName": "x"
@@ -1209,7 +1208,7 @@
  "jwt.mint": {
   "valid": {
    "workspaceId": "x",
-   "vault": "x"
+   "secret": "JWT_KEY"
   },
   "invalid": {}
  },
@@ -1916,38 +1915,6 @@
    "extra": true
   }
  },
- "vault.acknowledge": {
-  "valid": {
-   "workspaceId": "x",
-   "id": "x"
-  },
-  "invalid": {}
- },
- "vault.changePassphrase": {
-  "valid": {
-   "workspaceId": "x",
-   "id": "x",
-   "passphrase": "x",
-   "newPassphrase": "x"
-  },
-  "invalid": {}
- },
- "vault.configure": {
-  "valid": {
-   "workspaceId": "x",
-   "id": "x",
-   "credential": "x"
-  },
-  "invalid": {}
- },
- "vault.create": {
-  "valid": {
-   "workspaceId": "x",
-   "name": "x",
-   "passphrase": "x"
-  },
-  "invalid": {}
- },
  "vault.delete": {
   "valid": {
    "workspaceId": "x",
@@ -1955,71 +1922,18 @@
   },
   "invalid": {}
  },
- "vault.deleteSecret": {
+ "vault.export": {
   "valid": {
    "workspaceId": "x",
    "id": "x",
-   "name": "x"
+   "passphrase": "x",
+   "format": "env"
   },
   "invalid": {}
  },
  "vault.list": {
   "valid": {
    "workspaceId": "x"
-  },
-  "invalid": {}
- },
- "vault.providers": {
-  "valid": {},
-  "invalid": {
-   "extra": true
-  }
- },
- "vault.rename": {
-  "valid": {
-   "workspaceId": "x",
-   "id": "x",
-   "name": "x"
-  },
-  "invalid": {}
- },
- "vault.seal": {
-  "valid": {
-   "workspaceId": "x",
-   "id": "x"
-  },
-  "invalid": {}
- },
- "vault.secrets": {
-  "valid": {
-   "workspaceId": "x",
-   "id": "x"
-  },
-  "invalid": {}
- },
- "vault.setSecret": {
-  "valid": {
-   "workspaceId": "x",
-   "id": "x",
-   "name": "x",
-   "value": "x"
-  },
-  "invalid": {}
- },
- "vault.test": {
-  "valid": {
-   "workspaceId": "x",
-   "id": "x"
-  },
-  "invalid": {
-   "id": 1
-  }
- },
- "vault.unseal": {
-  "valid": {
-   "workspaceId": "x",
-   "id": "x",
-   "passphrase": "x"
   },
   "invalid": {}
  },
@@ -2102,7 +2016,6 @@
    "workspaceId": "ws1",
    "fixture": "stripe.checkout.session.completed",
    "to": "http://127.0.0.1:4021",
-   "vault": "hooks",
    "secret": "STRIPE_WEBHOOK_SECRET",
    "patch": [
     {

@@ -9,7 +9,6 @@
   "log.times_utc": "Zeiten in UTC",
   "log.waiting_for_messages": "Warten auf Nachrichten",
   "log.messages_appear_here": "Nachrichten erscheinen hier, sobald sie gesendet und empfangen werden.",
-
   "connection.clear": "Leeren",
   "connection.connect": "Verbinden",
   "connection.disconnect": "Trennen",
@@ -19,7 +18,6 @@
   "connection.disconnect_failed": "Trennen nicht möglich. {error}",
   "connection.empty_connected": "Gesendete und empfangene Nachrichten erscheinen hier.",
   "connection.empty_disconnected": "Verbinden, um den Stream zu starten.",
-
   "rest.name_placeholder": "Name der Anfrage",
   "rest.column_parameter": "Parameter",
   "rest.column_header": "Header",
@@ -76,7 +74,6 @@
   "settings.default_is": "Standard: {value}",
   "settings.no_timeout": "kein Zeitlimit",
   "settings.timeout_value": "{ms} ms",
-
   "response.tab_body": "Body",
   "response.tab_headers": "Header ({count})",
   "response.tab_tests": "Tests",
@@ -109,7 +106,6 @@
   "response.idle_description": "Die Anfrage senden, um zu sehen, was zurückkommt.",
   "response.waiting": "Warten auf die Antwort…",
   "response.send_failed": "Die Anfrage konnte nicht gesendet werden",
-
   "sse.body_placeholder": "Anfrage-Body (für einen POST-Stream)",
   "sse.open_failed": "Der Stream konnte nicht geöffnet werden.",
   "sse.count_one": "{count} Ereignis · Zeiten in UTC",
@@ -118,14 +114,12 @@
   "sse.no_events": "Keine Ereignisse",
   "sse.empty_live": "Vom Server gesendete Ereignisse erscheinen hier.",
   "sse.empty_idle": "Verbinden, um mit dem Lauschen zu beginnen.",
-
   "websocket.tab_message": "Nachricht",
   "websocket.name_placeholder": "Name der Verbindung",
   "websocket.message_placeholder": "Zu sendende Nachricht",
   "websocket.open_failed": "Die Verbindung konnte nicht geöffnet werden.",
   "websocket.send_failed": "Die Nachricht wurde nicht gesendet.",
   "websocket.send_failed_title": "Die Nachricht konnte nicht gesendet werden",
-
   "socketio.tab_listeners": "Listener",
   "socketio.tab_auth": "Auth",
   "socketio.tab_settings": "Einstellungen",
@@ -155,7 +149,6 @@
   "socketio.empty_nothing_heard": "Auf kein Ereignis wird gelauscht. Im Tab „Listener“ eines hinzufügen, um zu sehen, was der Server sendet.",
   "socketio.empty_connected": "Gesendete und empfangene Ereignisse erscheinen hier.",
   "socketio.empty_disconnected": "Verbinden, um Ereignisse zu senden und zu empfangen.",
-
   "protocol.endpoint": "Endpunkt",
   "protocol.operation": "Operation",
   "protocol.operation_placeholder": "Name der Operation (optional)",
@@ -173,10 +166,8 @@
   "protocol.webhook_url": "URL",
   "protocol.webhook_url_placeholder": "https://api.example.test/webhooks/stripe",
   "protocol.payload": "Nutzlast",
-  "protocol.vault": "Signatur-Tresor",
-  "protocol.vault_placeholder": "Tresorname (leer: unsigniert)",
-  "protocol.secret": "Geheimnis",
-  "protocol.secret_placeholder": "Standard des Anbieters",
+  "protocol.secret": "Geheimnis-Variable",
+  "protocol.secret_placeholder": "Umgebungsvariable (leer: unsigniert)",
   "protocol.signature_header": "Signatur-Header",
   "protocol.signature_header_placeholder": "Nur generic, z. B. X-Signature",
   "protocol.template": "Beispielereignis",
@@ -220,7 +211,6 @@
   "protocol.server_streaming": "Server-Streaming",
   "protocol.client_streaming": "Client-Streaming",
   "protocol.bidi_streaming": "Bidirektionales Streaming",
-
   "mcp.call_tool": "Tool aufrufen",
   "mcp.get_prompt": "Prompt abrufen",
   "mcp.read_resource": "Ressource lesen",
@@ -266,7 +256,6 @@
   "mcp.lines_other": "{count} Zeilen",
   "mcp.waiting": "{count} wartend",
   "mcp.failed": "{count} fehlgeschlagen",
-
   "schema.tab": "Schema",
   "schema.fetch": "Schema abrufen",
   "schema.refresh": "Schema aktualisieren",

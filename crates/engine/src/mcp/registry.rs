@@ -180,11 +180,6 @@ impl Entry {
         }
     }
 
-    /// The log is what clients and files see; a secret that came back from the server is shown as its reference.
-    fn redact(&self, text: String) -> String {
-        crate::vault::redact_text(&self.workspace_id, text)
-    }
-
     /// Append a line to the log, trim it to the ceiling and return the line's id with the `mcp.message` event.
     fn push(&mut self, logged: Logged) -> (String, Event) {
         self.seq += 1;
@@ -194,12 +189,12 @@ impl Entry {
             "ts": now_ms(),
             "type": logged.kind,
             "name": logged.name,
-            "arguments": self.redact(logged.arguments),
+            "arguments": logged.arguments,
             "status": logged.status,
             "durationMs": Value::Null,
             // What the line says as it came, and as it is read: the same until a call is answered.
-            "text": self.redact(logged.data.clone()),
-            "data": self.redact(logged.data),
+            "text": logged.data.clone(),
+            "data": logged.data,
         });
         let event = self.message_event(&message);
         self.messages.push(message);
@@ -215,7 +210,7 @@ impl Entry {
     /// Settle the pending line `message_id` with what the server answered: the answer as it came (`data`)
     /// and as it is read (`text`). `None` when the line is no longer in the log.
     fn settle(&mut self, message_id: &str, answered: Answered, took: Option<Duration>) -> Option<Event> {
-        let (data, text) = (self.redact(answered.data), self.redact(answered.text));
+        let (data, text) = (answered.data, answered.text);
         let message = self.messages.iter_mut().rev().find(|message| message["id"] == message_id)?;
         message["status"] = json!(answered.status);
         message["text"] = json!(text);

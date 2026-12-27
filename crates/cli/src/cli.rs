@@ -180,10 +180,8 @@ fn dispatch(args: &ParsedArgs, data_dir: &Path, stdout: &mut dyn Write) -> Resul
         "grpc" => Err(CliError::usage(
             "gRPC is a type of request: bifurc requests list|create|send --type grpc, and bifurc requests reflect <address> (see: bifurc requests --help)",
         )),
-        // A vault is unsealed once and then used; nothing is unlocked around one program any more.
-        "unlock" | "unlock-vault" => Err(CliError::usage(
-            "a vault is no longer unlocked for one program: bifurc vault run <vault> -- <command> (see: bifurc vault --help)",
-        )),
+        // Vaults were removed, and with them unlocking one around a program.
+        "unlock" | "unlock-vault" => Err(CliError::usage(vault::REMOVED)),
         // A group that has only verbs of the tables above.
         _ if group_usage(group).is_some() => Err(unknown_verb(group, verb)),
         _ => Err(CliError::usage(match crate::guess::group_hint(group) {
@@ -210,21 +208,16 @@ pub fn run_with_env(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> i32 {
-    // `bifurc vault run <vault> -- <command…>`: what follows `--` is the command to run, not arguments of
-    // ours, and the exit code is that command's.
+    // `bifurc vault run <vault> -- <command…>` ran a program with a vault's secrets; vaults were removed, and
+    // what follows `--` is not ours to read.
     if let Some(split) = argv.iter().position(|a| a == "--")
         && let Ok(head) = parse_args(&argv[..split])
         && is_vault_run(&head)
         && !head.has("help")
     {
-        let data_dir = data_dir_of(&head, env_data_dir);
-        return match vault::run(&mut context(&head, &data_dir), &argv[split + 1..]) {
-            Ok(code) => code,
-            Err(err) => {
-                let _ = writeln!(stderr, "{}", err.line());
-                err.code()
-            }
-        };
+        let err = CliError::usage(vault::REMOVED);
+        let _ = writeln!(stderr, "{}", err.line());
+        return err.code();
     }
     // `bifurc help --all` is the whole overview (`--all` takes a value elsewhere, so it is read here).
     if argv.iter().any(|a| a == "--all") && matches!(argv.first().map(String::as_str), Some("help" | "--help" | "-h")) {
@@ -549,31 +542,21 @@ mod tests {
     }
 
     #[test]
-    fn vault_run_takes_its_command_after_a_double_dash_and_checks_it_before_needing_an_engine() {
+    fn vault_run_and_unlock_are_gone_with_the_vaults_and_need_no_engine() {
         let dir = empty_dir();
         let path = dir.path().to_str().unwrap();
-        let example = "bifurc: missing the command to run, e.g.: bifurc vault run keys -- npm run dev\n";
         for argv in [
             vec!["vault", "run", "keys", "--no-start", "--data-dir", path],
             vec!["vault", "run", "keys", "--no-start", "--data-dir", path, "--"],
+            vec!["vaults", "run", "keys", "--no-start", "--data-dir", path, "--", "npm", "run", "dev", "--help"],
+            vec!["vault", "create", "keys", "--no-start", "--data-dir", path],
+            vec!["unlock", "keys", "--", "npm", "run", "dev"],
+            vec!["unlock-vault", "keys"],
         ] {
             let outcome = go(&argv);
-            assert_eq!((outcome.code, outcome.stderr.as_str()), (2, example), "{argv:?}");
-        }
-        // With a command, the vault is what is needed next, so the engine is.
-        let outcome =
-            go(&["vaults", "run", "keys", "--no-start", "--data-dir", path, "--", "npm", "run", "dev", "--help"]);
-        assert_eq!(outcome.code, 5);
-        assert!(outcome.stderr.starts_with("bifurc: No engine is running for"), "{}", outcome.stderr);
-        assert_eq!(outcome.stdout, "");
-    }
-
-    #[test]
-    fn unlock_is_no_longer_a_command_and_says_what_replaced_it() {
-        for argv in [vec!["unlock", "keys", "--", "npm", "run", "dev"], vec!["unlock-vault", "keys"]] {
-            let outcome = go(&argv);
             assert_eq!(outcome.code, 2, "{argv:?}");
-            assert!(outcome.stderr.contains("bifurc vault run <vault> -- <command>"), "{}", outcome.stderr);
+            assert!(outcome.stderr.starts_with("bifurc: vaults were removed from Bifurc"), "{}", outcome.stderr);
+            assert_eq!(outcome.stdout, "");
         }
     }
 

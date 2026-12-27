@@ -17,7 +17,6 @@ use gpui_kit::component::{
     checkbox::Checkbox,
     dialog::DialogFooter,
     dock::{DockArea, DockLayout, DockSkin, panel_handle},
-    form::{Field, Form},
     h_flex,
     input::{Editor, EditorState, Input, InputEvent, InputState},
     list::ListItem,
@@ -56,7 +55,6 @@ use crate::{
             self, Exchange, Handler, MAX_STREAM_MESSAGES, RESPONSE_BODY_LIMIT, ResourceType, Saves, StreamMessage,
             TrafficEntry, body_class, clock_utc,
         },
-        vault::VaultState,
     },
     panels::host::{HostPanel, PartView, remember_pane_size, settle_last_pane},
     preferences::Preferences,
@@ -92,17 +90,15 @@ enum SecretsTo {
     Keep,
     /// Variables of the selected environment.
     Environment,
-    Vault,
 }
 
 impl SecretsTo {
-    const ALL: [SecretsTo; 3] = [SecretsTo::Vault, SecretsTo::Environment, SecretsTo::Keep];
+    const ALL: [SecretsTo; 2] = [SecretsTo::Environment, SecretsTo::Keep];
 
     fn wire(self) -> &'static str {
         match self {
             SecretsTo::Keep => "keep",
             SecretsTo::Environment => "environment",
-            SecretsTo::Vault => "vault",
         }
     }
 
@@ -110,17 +106,8 @@ impl SecretsTo {
         t(match self {
             SecretsTo::Keep => "capture.import.keep",
             SecretsTo::Environment => "capture.import.environment",
-            SecretsTo::Vault => "capture.import.vault",
         })
     }
-}
-
-/// What the dialog before saving requests asks for a vault: a new one's name and passphrase, or a sealed one's.
-#[derive(Clone)]
-struct VaultFields {
-    name: Entity<InputState>,
-    passphrase: Entity<InputState>,
-    repeat: Entity<InputState>,
 }
 
 /// What happened on this screen that the window should act on.
@@ -277,8 +264,6 @@ pub struct CaptureScreen {
     /// What the user chose, in the dialog before saving requests, for the credentials and cookies they carry.
     secrets_to: SecretsTo,
     cookies_to_jar: bool,
-    /// The vault credentials go into; `None` creates one.
-    import_vault: Option<String>,
     scroll: UniformListScrollHandle,
     /// The list and the selected exchange, as two panels the user can stack or put side by side, as on Requests.
     dock: Entity<DockArea>,
@@ -393,9 +378,8 @@ impl CaptureScreen {
             response_body,
             stream,
             saving: false,
-            secrets_to: SecretsTo::Vault,
+            secrets_to: SecretsTo::Environment,
             cookies_to_jar: true,
-            import_vault: None,
             scroll: UniformListScrollHandle::new(),
             dock,
             _skin: skin,
@@ -767,16 +751,11 @@ impl CaptureScreen {
             let list = |key: &str| found.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
             let (secrets, cookies) = (list("secrets"), list("cookies"));
             if secrets.is_empty() && cookies.is_empty() {
-                return this.run_import(ids, flow, SecretsTo::Keep, None, false, window, cx);
+                return this.run_import(ids, flow, SecretsTo::Keep, false, window, cx);
             }
             this.saving = false;
-            this.secrets_to = SecretsTo::Vault;
+            this.secrets_to = SecretsTo::Environment;
             this.cookies_to_jar = true;
-            // An unsealed vault needs no passphrase, so it is offered first; with none, a new one.
-            // Only a local vault takes values; a linked one's are its provider's.
-            let vaults: Vec<_> = this.model.read(cx).vaults().iter().filter(|vault| vault.is_local()).collect();
-            let first = vaults.iter().find(|vault| vault.state == VaultState::Unsealed).or(vaults.first());
-            this.import_vault = first.map(|vault| vault.id.clone());
             cx.notify();
             this.ask_import(ids, flow, secrets, cookies, window, cx);
         });
@@ -792,25 +771,14 @@ impl CaptureScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let masked = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).masked(true))
-        };
-        let fields = VaultFields {
-            name: cx.new(|cx| InputState::new(window, cx).placeholder("api_keys")),
-            passphrase: masked(t("vaults.passphrase_hint"), window, cx),
-            repeat: masked("", window, cx),
-        };
         let screen = cx.entity();
         window.defer(cx, move |window, cx| {
             window.open_dialog(cx, move |dialog, _, cx| {
                 let theme = cx.theme().clone();
-                let (secrets_to, jar, picked) = {
+                let (secrets_to, jar) = {
                     let screen = screen.read(cx);
-                    (screen.secrets_to, screen.cookies_to_jar, screen.import_vault.clone())
+                    (screen.secrets_to, screen.cookies_to_jar)
                 };
-                let vaults: Vec<_> =
-                    screen.read(cx).model.read(cx).vaults().iter().filter(|vault| vault.is_local()).cloned().collect();
-                let picked = picked.and_then(|id| vaults.iter().find(|vault| vault.id == id).cloned());
                 let row = |label: String, detail: String| {
                     v_flex()
                         .min_w_0()
@@ -861,53 +829,9 @@ impl CaptureScreen {
                         }),
                     |bar, to| bar.child(Tab::new().label(to.label())),
                 );
-                let vault_screen = screen.clone();
-                let vault_ids: Vec<String> = vaults.iter().map(|vault| vault.id.clone()).collect();
-                let picker = ButtonGroup::new("capture-import-vaults")
-                    .outline()
-                    .small()
-                    .children(vaults.iter().enumerate().map(|(ix, vault)| {
-                        let label = match vault.state {
-                            VaultState::Unsealed => vault.name.clone(),
-                            VaultState::Sealed => format!("{} · {}", vault.name, vault.state.label()),
-                        };
-                        Button::new(("capture-import-vault", ix))
-                            .label(label)
-                            .selected(picked.as_ref().is_some_and(|picked| picked.id == vault.id))
-                    }))
-                    .child(
-                        Button::new("capture-import-new-vault")
-                            .label(t("capture.import.new_vault"))
-                            .selected(picked.is_none()),
-                    )
-                    .on_click(move |selected: &Vec<usize>, window, cx| {
-                        let id = selected.first().and_then(|ix| vault_ids.get(*ix)).cloned();
-                        vault_screen.update(cx, |screen, _| screen.import_vault = id);
-                        window.refresh();
-                    });
-                let vault_form = match &picked {
-                    None => Form::new()
-                        .child(Field::new().label(t("vaults.name")).child(Input::new(&fields.name).py_1p5()))
-                        .child(
-                            Field::new()
-                                .label(t("vaults.passphrase"))
-                                .child(Input::new(&fields.passphrase).py_1p5().mask_toggle()),
-                        )
-                        .child(
-                            Field::new()
-                                .label(t("vaults.repeat_passphrase"))
-                                .child(Input::new(&fields.repeat).py_1p5().mask_toggle()),
-                        ),
-                    Some(vault) if vault.state == VaultState::Sealed => Form::new().child(
-                        Field::new()
-                            .label(t("vaults.passphrase"))
-                            .child(Input::new(&fields.passphrase).py_1p5().mask_toggle()),
-                    ),
-                    Some(_) => Form::new(),
-                };
 
                 let (jar_screen, save_screen) = (screen.clone(), screen.clone());
-                let (ids, fields) = (ids.clone(), fields.clone());
+                let ids = ids.clone();
                 dialog
                     .title(t("capture.import.title"))
                     .w(px(600.))
@@ -917,10 +841,7 @@ impl CaptureScreen {
                             .when(!secrets.is_empty(), |this| {
                                 this.child(
                                     section("capture-import-secrets", t("capture.import.secrets_body"), secret_rows)
-                                        .child(destinations)
-                                        .when(secrets_to == SecretsTo::Vault, |this| {
-                                            this.child(picker).child(vault_form)
-                                        }),
+                                        .child(destinations),
                                 )
                             })
                             .when(!cookies.is_empty(), |this| {
@@ -950,9 +871,8 @@ impl CaptureScreen {
                                 Button::new("capture-import-save").primary().label(t("capture.import.save")).on_click(
                                     move |_, window, cx| {
                                         let ids = ids.clone();
-                                        let started = save_screen.update(cx, |screen, cx| {
-                                            screen.confirm_import(ids, flow, &fields, window, cx)
-                                        });
+                                        let started = save_screen
+                                            .update(cx, |screen, cx| screen.confirm_import(ids, flow, window, cx));
                                         if started {
                                             window.close_dialog(cx);
                                         }
@@ -964,80 +884,19 @@ impl CaptureScreen {
         });
     }
 
-    /// Saves as the dialog says. For a vault that is new or sealed, it is created or unsealed first with what was
-    /// typed. `false` when something needed was not typed, and the dialog stays.
-    fn confirm_import(
-        &mut self,
-        ids: Vec<String>,
-        flow: bool,
-        fields: &VaultFields,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    /// Saves as the dialog says. `false` would keep the dialog open; nothing in it can be left out now.
+    fn confirm_import(&mut self, ids: Vec<String>, flow: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let (to, jar) = (self.secrets_to, self.cookies_to_jar);
-        if to != SecretsTo::Vault {
-            self.run_import(ids, flow, to, None, jar, window, cx);
-            return true;
-        }
-        let value = |input: &Entity<InputState>, cx: &Context<Self>| input.read(cx).value().trim().to_owned();
-        let (name, passphrase, repeat) =
-            (value(&fields.name, cx), value(&fields.passphrase, cx), value(&fields.repeat, cx));
-        let model = self.model.read(cx);
-        let (client, workspace_id) = (model.client().clone(), model.workspace_id().to_owned());
-        let vault =
-            self.import_vault.as_ref().and_then(|id| model.vaults().iter().find(|vault| &vault.id == id).cloned());
-        let refuse = |text: &str, window: &mut Window, cx: &mut Context<Self>| {
-            window.push_notification(
-                Notification::warning(text.to_owned()).title(t("components.dialogs.cant_continue")),
-                cx,
-            );
-            false
-        };
-        match vault {
-            Some(vault) if vault.state == VaultState::Unsealed => {
-                self.run_import(ids, flow, to, Some(vault.id), jar, window, cx);
-            }
-            Some(vault) => {
-                if passphrase.is_empty() {
-                    return refuse(t("components.dialogs.fill_required"), window, cx);
-                }
-                let payload = json!({ "workspaceId": workspace_id, "id": vault.id, "passphrase": passphrase });
-                call_in(&client, window, cx, "vault.unseal", payload, move |this, outcome, window, cx| {
-                    match failure(&outcome) {
-                        Some(message) => this.report(t("vaults.error_unseal"), message, cx),
-                        None => this.run_import(ids, flow, to, Some(vault.id), jar, window, cx),
-                    }
-                });
-            }
-            None => {
-                if name.is_empty() || passphrase.is_empty() {
-                    return refuse(t("components.dialogs.fill_required"), window, cx);
-                }
-                if passphrase != repeat {
-                    return refuse(t("vaults.passphrases_differ"), window, cx);
-                }
-                let payload = json!({ "workspaceId": workspace_id, "name": name, "passphrase": passphrase });
-                call_in(&client, window, cx, "vault.create", payload, move |this, outcome, window, cx| {
-                    if let Some(message) = failure(&outcome) {
-                        return this.report(t("vaults.error_create"), message, cx);
-                    }
-                    let id = outcome.ok().and_then(|vault| vault.get("id")?.as_str().map(str::to_owned));
-                    this.import_vault = id.clone();
-                    this.run_import(ids, flow, to, id, jar, window, cx);
-                });
-            }
-        }
+        self.run_import(ids, flow, to, jar, window, cx);
         true
     }
 
     /// Saves exchanges as requests (in a new folder when there are several), as the user chose.
-    #[allow(clippy::too_many_arguments)]
     fn run_import(
         &mut self,
         ids: Vec<String>,
         flow: bool,
         to: SecretsTo,
-        vault_id: Option<String>,
         jar: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1045,13 +904,10 @@ impl CaptureScreen {
         let model = self.model.read(cx);
         let client = model.client().clone();
         let folder = new_folder_name();
-        let mut payload = json!({
+        let payload = json!({
             "workspaceId": model.workspace_id(), "ids": ids, "secrets": to.wire(), "cookiesToJar": jar, "flow": flow,
             "folderName": folder, "keepAll": true,
         });
-        if let Some(vault_id) = vault_id {
-            payload["vaultId"] = json!(vault_id);
-        }
         self.saving = true;
         cx.notify();
         call_in(&client, window, cx, "capture.import", payload, move |this, outcome, window, cx| {
@@ -1063,7 +919,7 @@ impl CaptureScreen {
             let names = |key: &str| -> Vec<String> {
                 result[key].as_array().into_iter().flatten().filter_map(|id| id.as_str().map(str::to_owned)).collect()
             };
-            let (saved, kept) = (names("requestIds"), names("keptInRequests"));
+            let saved = names("requestIds");
             let count = saved.len();
             let text = match (result["flowId"].is_string(), count) {
                 (true, _) => t_with("capture.saved_flow", &[("count", &count), ("folder", &folder)]),
@@ -1073,10 +929,6 @@ impl CaptureScreen {
                 }
             };
             window.push_notification(Notification::success(text), cx);
-            if !kept.is_empty() {
-                let text = t_with("capture.import.kept", &[("names", &kept.join(", "))]);
-                window.push_notification(Notification::warning(text), cx);
-            }
             if let ([id], [capture_id]) = (saved.as_slice(), ids.as_slice()) {
                 // A captured stream was saved as a request of its own type.
                 let kind =

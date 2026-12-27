@@ -122,7 +122,7 @@ run `cargo xtask package` for one platform and attach what it built to a tag's r
     against the selected environment over the global one.
   - The left sidebar has the workspace switcher at the top (switch, create, rename, delete), the screens in
     groups, and Settings at the foot. Applications: Services, Health bar. Routing: Mappings, Proxy rules,
-    Capture. API: Requests, Mocks, Flows. Workspace: Environments, Vaults, Config, Audit log. It collapses to icons
+    Capture. API: Requests, Mocks, Flows. Workspace: Environments, Config, Audit log (and Old vaults, only while a vault an older version left is there). It collapses to icons
     (`Ctrl+B`).
   - The top bar has the two sidebar triggers and the breadcrumb: workspace, screen, the folders the open
     request or mock is filed under, and what is open.
@@ -133,7 +133,7 @@ run `cargo xtask package` for one platform and attach what it built to a tag's r
     current screen's status, the forward proxy (select it to start or stop it) and the engine connection.
 - **Screens** are kept alive while another one is in front, so coming back to Requests finds its tabs as they were.
   Switch with the sidebar or `Ctrl+1` to `Ctrl+9` (Services, Health bar, Mappings, Proxy rules, Capture,
-  Requests, Mocks, Flows, Environments); `Ctrl+,` opens Settings. Vaults, Config and Audit log have no key.
+  Requests, Mocks, Flows, Environments); `Ctrl+,` opens Settings. Old vaults, Config and Audit log have no key.
   - **Requests** and **Mocks** have a folder tree (`Ctrl+Shift+E` shows or hides it), the open items as tabs, and
     the active item's editor and response as docks you can drag to split or move. A tab's right-click menu
     closes it, the others, the ones to its right or all of them, and duplicates what it shows; the mouse wheel

@@ -29,7 +29,7 @@ use crate::{
     },
     engine::{call, call_in, describe, failure},
     i18n::{t, t_with},
-    model::{logs::RunStatus, vault::VaultState},
+    model::logs::RunStatus,
 };
 
 /// What the screen asks the window for.
@@ -88,7 +88,6 @@ struct DevServer {
     cmd: String,
     port: Option<u16>,
     cwd: String,
-    vault: String,
     log_file: String,
     /// The `.localhost` name the engine points at the port the server opens.
     mapping: String,
@@ -107,7 +106,6 @@ impl DevServer {
             cmd: text("cmd"),
             port: value.get("port").and_then(Value::as_u64).and_then(|port| u16::try_from(port).ok()),
             cwd: text("cwd"),
-            vault: text("vault"),
             log_file: text("logFile"),
             mapping: text("mapping"),
             mapped_port: value.get("mappedPort").and_then(Value::as_u64).and_then(|port| u16::try_from(port).ok()),
@@ -142,7 +140,7 @@ impl DevServer {
 
 /// The `devservice.define` payload for what the dialog collected. `Err` is the key of what is wrong with it.
 fn dev_definition(workspace: &str, name: &str, fields: &[String], env: Option<&Value>) -> Result<Value, &'static str> {
-    let [cmd, port, cwd, vault, log_file, mapping] = fields else { return Err("services.dev.invalid.name") };
+    let [cmd, port, cwd, log_file, mapping] = fields else { return Err("services.dev.invalid.name") };
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err("services.dev.invalid.name");
     }
@@ -155,7 +153,7 @@ fn dev_definition(workspace: &str, name: &str, fields: &[String], env: Option<&V
     if !mapping.is_empty() && !mapping.trim_end_matches(".localhost").split('.').all(label) {
         return Err("services.dev.invalid.mapping");
     }
-    for (key, value) in [("cwd", cwd), ("vault", vault), ("logFile", log_file), ("mapping", mapping)] {
+    for (key, value) in [("cwd", cwd), ("logFile", log_file), ("mapping", mapping)] {
         if !value.is_empty() {
             definition[key] = json!(value);
         }
@@ -302,39 +300,10 @@ impl ServicesScreen {
         cx.emit(ServicesEvent::ShowOutput { name, status, fresh });
     }
 
-    /// Starts `name`. A service with a vault starts with its secrets, which the engine reads itself once the
-    /// vault is unsealed.
-    fn start(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(service) = self.dev.iter().find(|service| service.name == name) else { return };
-        if service.vault.is_empty() {
-            return self.up(name, cx);
-        }
-        let vault = service.vault.clone();
-        let found = self.model.read(cx).vaults().iter().find(|v| v.name.eq_ignore_ascii_case(&vault)).cloned();
-        let Some(found) = found else {
-            let message = t_with("services.dev.invalid.vault", &[("name", &vault)]);
-            return self.report_dev(&name, message, cx);
-        };
-        if found.state == VaultState::Unsealed {
-            return self.up(name, cx);
-        }
-        prompt(
-            cx.weak_entity(),
-            window,
-            cx,
-            t_with("services.dev.unseal_title", &[("vault", &found.name), ("name", &name)]),
-            t("services.dev.unseal"),
-            vec![PromptField::new(t("vaults.passphrase"), "").secret()],
-            move |this, values, _, cx| {
-                let payload = json!({ "workspaceId": this.workspace(cx), "id": found.id, "passphrase": values[0] });
-                let client = this.model.read(cx).client().clone();
-                let name = name.clone();
-                call(&client, cx, "vault.unseal", payload, move |this, outcome, cx| match failure(&outcome) {
-                    Some(message) => this.report_dev(&name, message, cx),
-                    None => this.up(name, cx),
-                });
-            },
-        );
+    /// Starts `name`. One an older version defined with a vault is refused by the engine, which says what to
+    /// do instead (vaults were removed).
+    fn start(&mut self, name: String, _window: &mut Window, cx: &mut Context<Self>) {
+        self.up(name, cx);
     }
 
     /// The engine refuses a port another process holds, and its message names the holder.
@@ -407,7 +376,6 @@ impl ServicesScreen {
             PromptField::new(t("services.dev.field.cmd"), t("services.dev.field.cmd_placeholder")),
             PromptField::new(t("services.dev.field.port"), t("services.dev.field.port_placeholder")).optional(),
             PromptField::new(t("services.dev.field.cwd"), t("services.dev.field.cwd_placeholder")).optional(),
-            PromptField::new(t("services.dev.field.vault"), t("services.dev.field.vault_placeholder")).optional(),
             PromptField::new(t("services.dev.field.log_file"), t("services.dev.field.log_file_placeholder")).optional(),
             PromptField::new(t("services.dev.field.mapping"), t("services.dev.field.mapping_placeholder")).optional(),
         ];
@@ -416,11 +384,10 @@ impl ServicesScreen {
                 service.cmd.clone(),
                 service.port.map(|port| port.to_string()).unwrap_or_default(),
                 service.cwd.clone(),
-                service.vault.clone(),
                 service.log_file.clone(),
                 service.mapping.clone(),
             ],
-            None => vec![String::new(); 6],
+            None => vec![String::new(); 5],
         };
         if editing.is_none() {
             fields.insert(0, PromptField::new(t("services.dev.field.name"), t("services.dev.field.name_placeholder")));
@@ -444,24 +411,7 @@ impl ServicesScreen {
                     Some(service) => (service.name.as_str(), &values[..]),
                     None => (values[0].as_str(), &values[1..]),
                 };
-                let mut rest = rest.to_vec();
-                // The vault is kept as the workspace spells it.
-                let named = this
-                    .model
-                    .read(cx)
-                    .vaults()
-                    .iter()
-                    .find(|v| v.name.eq_ignore_ascii_case(&rest[3]))
-                    .map(|v| v.name.clone());
-                match named {
-                    Some(vault) => rest[3] = vault,
-                    None if !rest[3].is_empty() => {
-                        let message = t_with("services.dev.invalid.vault", &[("name", &rest[3])]);
-                        this.notice(message, cx);
-                        return this.prompt_dev(editing.clone(), Some(values), window, cx);
-                    }
-                    None => {}
-                }
+                let rest = rest.to_vec();
                 let env = editing.as_ref().and_then(|service| service.env.as_ref());
                 match dev_definition(&this.workspace(cx), name, &rest, env) {
                     // The dialog has closed; it opens again with what was typed.
@@ -919,13 +869,13 @@ mod tests {
 
     #[test]
     fn a_dev_server_definition_needs_a_plain_name_and_a_real_port_and_keeps_its_env() {
-        let fields = |port: &str| ["npm run dev", port, "", "Prod", "", "web"].map(str::to_owned);
+        let fields = |port: &str| ["npm run dev", port, "", "", "web"].map(str::to_owned);
         let env = json!({ "A": "1" });
         let made = dev_definition("w1", "web-1", &fields("3000"), Some(&env)).unwrap();
         assert_eq!(made["port"], 3000);
-        assert_eq!(made["vault"], "Prod");
+        assert!(made.get("vault").is_none());
         assert_eq!(made["mapping"], "web");
-        let bad_mapping = ["npm run dev", "", "", "", "", "my app"].map(str::to_owned);
+        let bad_mapping = ["npm run dev", "", "", "", "my app"].map(str::to_owned);
         assert_eq!(dev_definition("w1", "web", &bad_mapping, None), Err("services.dev.invalid.mapping"));
         assert_eq!(made["env"], env);
         assert!(made.get("cwd").is_none());

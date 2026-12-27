@@ -273,7 +273,7 @@ pub struct AppModel {
     engine: EngineSession,
     config: ConfigSnapshot,
     git: GitStatus,
-    /// The workspace's vaults: names and states, never values.
+    /// The vaults an older version left in the workspace (vaults were removed): names, never values.
     vaults: Vec<VaultInfo>,
     proxy: ProxyStatus,
     reverse_proxy: ProxyStatus,
@@ -754,7 +754,7 @@ impl AppModel {
         let previous_workspace = self.config.active_workspace_id.clone();
         match outcome.map_err(|e| describe(&e)).and_then(|value| ConfigSnapshot::from_value(&value)) {
             Ok(config) => {
-                // Vaults belong to the workspace and the proxies to the settings; an entity write moves neither.
+                // Old vaults belong to the workspace and the proxies to the settings; an entity write moves neither.
                 let rest_changed = self.load != Load::Ready
                     || previous_workspace != config.active_workspace_id
                     || self.config.settings != config.settings;
@@ -840,7 +840,7 @@ impl AppModel {
         }
     }
 
-    /// Re-reads the workspace's vaults. A failure keeps the list there is.
+    /// Re-reads the old vaults of the workspace. A failure keeps the list there is.
     pub fn refresh_vaults(&mut self, cx: &mut Context<Self>) {
         if self.workspace_id().is_empty() {
             return;
@@ -853,15 +853,16 @@ impl AppModel {
                 && this.workspace_id() == workspace_id
             {
                 let vaults = VaultInfo::list_from_value(&value);
-                // Told once a session (and again after a pull brings one), until the Vaults screen acknowledges it.
-                let newly_moved: Vec<&str> = vaults
+                // Vaults were removed: an old one this session has not seen yet is told about once, with where
+                // to export what it kept.
+                let new: Vec<&str> = vaults
                     .iter()
-                    .filter(|v| v.moved && !this.vaults.iter().any(|old| old.id == v.id && old.moved))
+                    .filter(|v| !this.vaults.iter().any(|old| old.id == v.id))
                     .map(|v| v.name.as_str())
                     .collect();
-                if !newly_moved.is_empty() {
-                    let names = newly_moved.join(", ");
-                    this.notice(t_with("app.vault.moved_notice", &[("names", &names)]), cx);
+                if !new.is_empty() {
+                    let names = new.join(", ");
+                    this.notice(t_with("app.vault.removed_notice", &[("names", &names)]), cx);
                 }
                 if vaults != this.vaults {
                     this.vaults = vaults;

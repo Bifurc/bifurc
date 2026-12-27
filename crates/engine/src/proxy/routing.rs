@@ -80,21 +80,7 @@ pub fn log_outcome(base: &RequestLogEntry, via: &str, target: Option<String>, ou
         entry.duration_ms = Some(now_ms() - base.ts);
     }
     entry.kind = outcome.kind.map(str::to_string);
-    mask_secrets(&mut entry);
     emit_log(&entry);
-}
-
-/// What a log entry holds never includes a vault secret's value, whatever the server echoed back.
-pub(crate) fn mask_secrets(entry: &mut RequestLogEntry) {
-    let Some(redactor) = crate::vault::Redactor::for_workspace(entry.workspace_id.as_deref().unwrap_or("")) else {
-        return;
-    };
-    for value in entry.req_headers.values_mut().chain(entry.res_headers.values_mut()) {
-        *value = redactor.text(value);
-    }
-    let mut res_body = serde_json::Value::String(std::mem::take(&mut entry.res_body));
-    redactor.base64_body(&mut res_body);
-    entry.res_body = res_body.as_str().unwrap_or_default().to_string();
 }
 
 const RULE_WITHOUT_TARGET: &str = "<h1>502 Bad Gateway</h1><p>Proxy rule matched but the target is not configured.</p>";

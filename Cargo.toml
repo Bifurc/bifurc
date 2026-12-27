@@ -26,7 +26,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.7.2"
+version = "0.8.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 authors = ["Harshal Kudale"]
@@ -51,7 +51,7 @@ codegen-units = 1
 [profile.release.package.bifurc]
 codegen-units = 1
 
-# Argon2 is the one slow thing a vault does; unoptimised it takes seconds per key in debug builds and tests.
+# Argon2 is the one slow thing opening an old vault for an export does; unoptimised it takes seconds per key in debug builds and tests.
 [profile.dev.package.argon2]
 opt-level = 3
 

@@ -12,7 +12,7 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use serde_json::json;
 
-use super::routing::{finished_entry, mask_secrets};
+use super::routing::finished_entry;
 use crate::{
     kernel::traffic::{Headers, MAX_LOGGED_BODY_BYTES, RequestLogEntry, emit_log, emit_log_chunk, emit_log_message},
     mocks::UpstreamResponse,
@@ -37,7 +37,7 @@ pub struct Outcome {
     pub duration_ms: i64,
     pub res_headers: Headers,
     pub res_body: String,
-    /// The request headers as the rule's script left them, secrets still written as `{{vault.secret}}`, when
+    /// The request headers as the rule's script left them, tokens still written as `{{$jwt …}}`, when
     /// they differ from what the client sent. This is what the log shows.
     pub req_headers: Option<Headers>,
     /// `sse` when the answer was an event stream, which was logged as live while it was open.
@@ -72,7 +72,6 @@ impl LiveLog<'_> {
             finished_entry(self.base, status, self.via, self.target.clone(), duration_ms, res_headers, String::new());
         entry.kind = Some(kind.to_string());
         entry.live = true;
-        mask_secrets(&mut entry);
         entry
     }
 }

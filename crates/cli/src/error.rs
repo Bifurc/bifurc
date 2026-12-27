@@ -55,7 +55,7 @@ impl CliError {
         CliError::Exit(ENGINE_UNREACHABLE, message.into())
     }
 
-    /// Only a person can go on, e.g. unseal a vault at a terminal (exit 6).
+    /// Only a person can go on, e.g. type a passphrase at a terminal (exit 6).
     pub fn needs_human(message: impl Into<String>) -> Self {
         CliError::Exit(NEEDS_HUMAN, message.into())
     }

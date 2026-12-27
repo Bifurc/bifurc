@@ -9,7 +9,6 @@
   "log.times_utc": "times in UTC",
   "log.waiting_for_messages": "Waiting for messages",
   "log.messages_appear_here": "Messages appear here as they are sent and received.",
-
   "connection.clear": "Clear",
   "connection.connect": "Connect",
   "connection.disconnect": "Disconnect",
@@ -19,7 +18,6 @@
   "connection.disconnect_failed": "Couldn't disconnect. {error}",
   "connection.empty_connected": "Messages sent and received appear here.",
   "connection.empty_disconnected": "Connect to start the stream.",
-
   "rest.name_placeholder": "Request name",
   "rest.column_parameter": "Parameter",
   "rest.column_header": "Header",
@@ -76,7 +74,6 @@
   "settings.default_is": "Default: {value}",
   "settings.no_timeout": "no timeout",
   "settings.timeout_value": "{ms} ms",
-
   "response.tab_body": "Body",
   "response.tab_headers": "Headers ({count})",
   "response.tab_tests": "Tests",
@@ -109,7 +106,6 @@
   "response.idle_description": "Send the request to see what comes back.",
   "response.waiting": "Waiting for the response…",
   "response.send_failed": "Couldn't send the request",
-
   "sse.body_placeholder": "Request body (for a POST stream)",
   "sse.open_failed": "The stream could not be opened.",
   "sse.count_one": "{count} event · times in UTC",
@@ -118,14 +114,12 @@
   "sse.no_events": "No events",
   "sse.empty_live": "Events the server sends appear here.",
   "sse.empty_idle": "Connect to start listening.",
-
   "websocket.tab_message": "Message",
   "websocket.name_placeholder": "Connection name",
   "websocket.message_placeholder": "Message to send",
   "websocket.open_failed": "The connection could not be opened.",
   "websocket.send_failed": "The message was not sent.",
   "websocket.send_failed_title": "Couldn't send the message",
-
   "socketio.tab_listeners": "Listeners",
   "socketio.tab_auth": "Auth",
   "socketio.tab_settings": "Settings",
@@ -155,7 +149,6 @@
   "socketio.empty_nothing_heard": "No event is listened to. Add one in the Listeners tab to see what the server sends.",
   "socketio.empty_connected": "Events sent and received appear here.",
   "socketio.empty_disconnected": "Connect to start sending and receiving events.",
-
   "protocol.endpoint": "Endpoint",
   "protocol.operation": "Operation",
   "protocol.operation_placeholder": "Operation name (optional)",
@@ -173,10 +166,8 @@
   "protocol.webhook_url": "URL",
   "protocol.webhook_url_placeholder": "https://api.example.test/webhooks/stripe",
   "protocol.payload": "Payload",
-  "protocol.vault": "Signing vault",
-  "protocol.vault_placeholder": "Vault name (blank: unsigned)",
-  "protocol.secret": "Secret",
-  "protocol.secret_placeholder": "Default for the provider",
+  "protocol.secret": "Secret variable",
+  "protocol.secret_placeholder": "Environment variable (blank: unsigned)",
   "protocol.signature_header": "Signature header",
   "protocol.signature_header_placeholder": "Generic only, e.g. X-Signature",
   "protocol.template": "Sample event",
@@ -220,7 +211,6 @@
   "protocol.server_streaming": "Server streaming",
   "protocol.client_streaming": "Client streaming",
   "protocol.bidi_streaming": "Bidirectional streaming",
-
   "mcp.call_tool": "Call tool",
   "mcp.get_prompt": "Get prompt",
   "mcp.read_resource": "Read resource",
@@ -266,7 +256,6 @@
   "mcp.lines_other": "{count} lines",
   "mcp.waiting": "{count} waiting",
   "mcp.failed": "{count} failed",
-
   "schema.tab": "Schema",
   "schema.fetch": "Fetch schema",
   "schema.refresh": "Refresh schema",

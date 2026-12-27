@@ -79,6 +79,9 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant: unmaintained, merged into zbus 6; transitive via Linux desktop integration only (accessibility, portals, tray, notifications)" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names: unmaintained, merged into zbus 6; transitive via Linux desktop integration only (accessibility, portals, tray, notifications)" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: unmaintained, merged into zbus 6; transitive via Linux desktop integration only (accessibility, portals, tray, notifications)" },
+    # A vulnerability, not only unmaintained: fixed in zbus 6.9 only, which GPUI's Linux crates, ksni and notify-rust
+    # do not take yet. Drop this once they do.
+    { id = "RUSTSEC-2026-0724", reason = "zbus 5: a malformed D-Bus message can cut the Linux tray, notifications and accessibility off the session bus; fixed only in zbus 6.9, which the GPUI Linux crates, ksni and notify-rust do not allow yet" },
     { id = "RUSTSEC-2026-0543", reason = "chrono: unmaintained, no fixed release; transitive via GPUI, rmcp and schemars only, Bifurc does not use it" },
 ]
 # If this is true, then cargo deny will use the git executable to fetch advisory database.

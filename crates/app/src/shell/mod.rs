@@ -535,7 +535,6 @@ impl Shell {
             Screen::Requests => self.requests.update(cx, |screen, cx| screen.rename_active(window, cx)),
             Screen::Mocks => self.mocks.update(cx, |screen, cx| screen.rename_active(window, cx)),
             Screen::Flows => self.flows.update(cx, |screen, cx| screen.rename_active(window, cx)),
-            Screen::Vaults => self.vaults.update(cx, |screen, cx| screen.prompt_rename(window, cx)),
             _ => {}
         }
     }

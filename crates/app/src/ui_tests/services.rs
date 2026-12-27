@@ -220,25 +220,13 @@ fn freeing_a_port_confirms_then_stops_the_holder_and_lists_again(cx: &mut gpui_k
 }
 
 #[gpui_kit::test]
-fn a_service_with_an_unsealed_vault_starts_without_the_app_reading_its_secrets(cx: &mut gpui_kit::TestAppContext) {
+fn a_service_starts_with_one_call_and_never_asks_about_a_vault(cx: &mut gpui_kit::TestAppContext) {
     let mut ui = open_populated(cx);
     ui.show(Screen::Services);
     ui.fake.forget_calls();
     ui.click("dev-start-web");
-    assert!(ui.fake.sent("vault.secrets").is_empty());
     assert_eq!(ui.fake.sent("devservice.up"), [json!({"workspaceId": "w1", "name": "web"})]);
-}
-
-#[gpui_kit::test]
-fn a_sealed_vault_asks_for_its_passphrase_before_the_service_starts(cx: &mut gpui_kit::TestAppContext) {
-    let mut ui = open_populated(cx);
-    ui.show(Screen::Services);
-    ui.fake.forget_calls();
-    ui.click("dev-start-db");
-    assert!(ui.fake.sent("devservice.up").is_empty());
-    ui.answer_prompt(&["hunter2"]);
-    assert_eq!(ui.fake.sent("vault.unseal"), [json!({"workspaceId": "w1", "id": "vt2", "passphrase": "hunter2"})]);
-    assert_eq!(ui.fake.sent("devservice.up"), [json!({"workspaceId": "w1", "name": "db"})]);
+    assert!(ui.fake.calls().iter().all(|call| !call.action.starts_with("vault.")));
 }
 
 #[gpui_kit::test]
@@ -254,13 +242,13 @@ fn a_mapping_is_part_of_the_definition_and_shows_in_the_row(cx: &mut gpui_kit::T
     assert!(ui.has("dev-mapping-web"));
     ui.click("dev-edit-web");
     ui.fake.forget_calls();
-    ui.answer_prompt(&["npm run dev", "", "", "", "", "site"]);
+    ui.answer_prompt(&["npm run dev", "", "", "", "site"]);
     assert_eq!(
         ui.fake.sent("devservice.define"),
         [json!({"workspaceId": "w1", "name": "web", "cmd": "npm run dev", "mapping": "site"})]
     );
     ui.click("dev-edit-web");
     ui.fake.forget_calls();
-    ui.answer_prompt(&["npm run dev", "", "", "", "", "no good"]);
+    ui.answer_prompt(&["npm run dev", "", "", "", "no good"]);
     assert!(ui.fake.sent("devservice.define").is_empty());
 }

@@ -1,5 +1,5 @@
-//! Vault files. No value, sealed or not, is ever in a workspace's repository: a copy that was once pushed stays
-//! in its history, and opens for anyone who learns the passphrase it had then.
+//! The files vaults left behind. Vaults were removed from Bifurc; nothing here makes or changes one any more.
+//! What is read here is only so a person can export what they kept, and then delete it.
 //!
 //! - A **local** vault is `<data dir>/vaults/<workspace>/<id>.json`, outside every repository: its secrets'
 //!   names in the clear and their values sealed with its passphrase. It is on this device only.
@@ -12,14 +12,16 @@
 //!   this device.
 //!
 //! Vaults made before linked ones existed are local vaults that were kept in the repository; [`migrate`]
-//! moves them out.
+//! still moves them out, so that their sealed values stop being synced and can be exported here.
 
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::crypto::{Kdf, Key, Sealed, open, seal};
+#[cfg(test)]
+use super::crypto::seal;
+use super::crypto::{Kdf, Key, Sealed, open};
 use crate::{
     protocol::{EngineError, Result},
     utils::{
@@ -38,10 +40,6 @@ const LINK_SUFFIX: &str = ".link.json";
 
 /// What a correct key opens: proves a passphrase right even when the vault holds no secrets yet.
 const CHECK_TEXT: &[u8] = b"bifurc-vault";
-const MAX_NAME_LEN: usize = 64;
-const MIN_PASSPHRASE_LEN: usize = 8;
-/// Used in `{{random.*}}`, so a vault of that name could never be referenced.
-const RESERVED_NAMES: [&str; 1] = ["random"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,13 +80,6 @@ pub struct LinkedVault {
     pub names: Vec<String>,
 }
 
-impl LinkedVault {
-    /// What approving it on a device agrees to: where values are pulled from, not what the vault is called.
-    pub fn fingerprint(&self) -> String {
-        json!({ "provider": self.provider, "settings": self.settings }).to_string()
-    }
-}
-
 /// What this device keeps for a linked vault.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -102,23 +93,6 @@ pub struct Link {
     /// The secrets' names as last pulled here, so a sealed vault still shows what it holds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub names: Vec<String>,
-}
-
-impl Link {
-    pub fn credential(&self) -> Option<String> {
-        self.credential.as_deref().and_then(crate::workspace::accounts::unseal_secret)
-    }
-
-    pub fn set_credential(&mut self, token: Option<&str>) -> Result<()> {
-        self.credential = match token.map(str::trim).filter(|t| !t.is_empty()) {
-            Some(token) => Some(crate::workspace::accounts::seal_secret(token).ok_or_else(|| {
-                EngineError::engine("The token could not be protected on this device.")
-                    .keyed("vault.credential_unprotected", json!({}))
-            })?),
-            None => None,
-        };
-        Ok(())
-    }
 }
 
 /// A vault of either kind.
@@ -145,7 +119,7 @@ impl Vault {
 
     pub fn provider(&self) -> &str {
         match self {
-            Vault::Local(_) => super::providers::LOCAL,
+            Vault::Local(_) => "local",
             Vault::Linked(v) => &v.provider,
         }
     }
@@ -169,50 +143,12 @@ fn aad(vault_id: &str, part: &str) -> String {
     format!("bifurc-vault/1/{vault_id}/{part}")
 }
 
-/// A name usable both in `{{vault.secret}}` and as an environment variable: a letter or underscore, then
-/// letters, digits and underscores.
-fn check_identifier(what: &str, name: &str) -> Result<()> {
-    let mut chars = name.chars();
-    let first_ok = chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
-    if !first_ok || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || name.len() > MAX_NAME_LEN {
-        return Err(EngineError::bad_request(format!(
-            "A {what} name must start with a letter or underscore and use only letters, digits and underscores \
-             (at most {MAX_NAME_LEN}), so that it works in {{{{vault.secret}}}} and as an environment variable."
-        ))
-        .keyed("vault.identifier_invalid", json!({ "what": what, "max": MAX_NAME_LEN })));
-    }
-    Ok(())
-}
-
-pub fn check_vault_name(name: &str) -> Result<()> {
-    check_identifier("vault", name)?;
-    if RESERVED_NAMES.contains(&name.to_ascii_lowercase().as_str()) {
-        return Err(EngineError::bad_request(format!("\"{name}\" is reserved; choose another vault name."))
-            .keyed("vault.name_reserved", json!({ "name": name })));
-    }
-    Ok(())
-}
-
-pub fn check_secret_name(name: &str) -> Result<()> {
-    check_identifier("secret", name)
-}
-
-pub fn check_passphrase(passphrase: &str) -> Result<()> {
-    if passphrase.chars().count() < MIN_PASSPHRASE_LEN {
-        return Err(EngineError::bad_request(format!(
-            "The passphrase must be at least {MIN_PASSPHRASE_LEN} characters."
-        ))
-        .keyed("vault.passphrase_short", json!({ "min": MIN_PASSPHRASE_LEN })));
-    }
-    Ok(())
-}
-
 /// This device's vault files of a workspace: local vaults and what it keeps for linked ones.
 fn device_dir(ws_id: &str) -> PathBuf {
     data_dir().join("vaults").join(ws_id)
 }
 
-fn local_path(ws_id: &str, id: &str) -> PathBuf {
+pub fn local_path(ws_id: &str, id: &str) -> PathBuf {
     device_dir(ws_id).join(format!("{id}.json"))
 }
 
@@ -314,34 +250,6 @@ fn linked_from(ws_id: &str, value: Value) -> Option<LinkedVault> {
     Some(vault)
 }
 
-/// The local vault `id`; a linked one is refused.
-pub fn get_local(ws_id: &str, id: &str) -> Result<VaultFile> {
-    match get(ws_id, id)? {
-        Vault::Local(vault) => Ok(vault),
-        Vault::Linked(vault) => Err(EngineError::bad_request(format!(
-            "The values of \"{}\" are kept in its provider; change them there.",
-            vault.name
-        ))
-        .keyed("vault.values_in_provider", json!({ "name": vault.name }))),
-    }
-}
-
-/// The linked vault `id`; a local one is refused.
-pub fn get_linked(ws_id: &str, id: &str) -> Result<LinkedVault> {
-    match get(ws_id, id)? {
-        Vault::Linked(vault) => Ok(vault),
-        Vault::Local(vault) => Err(EngineError::bad_request(format!(
-            "\"{}\" is kept on this device; it has no provider or references.",
-            vault.name
-        ))
-        .keyed("vault.not_linked", json!({ "name": vault.name }))),
-    }
-}
-
-pub fn find_by_name(ws_id: &str, name: &str) -> Option<Vault> {
-    list(ws_id).into_iter().find(|vault| vault.name().eq_ignore_ascii_case(name))
-}
-
 /// Writes a file of this device's only, readable by its owner alone where the platform says so.
 fn write_private(path: &std::path::Path, value: &Value) -> Result<()> {
     write_json_pretty(path, value).map_err(io_failed)?;
@@ -357,17 +265,8 @@ pub fn save(ws_id: &str, vault: &VaultFile) -> Result<()> {
     write_private(&local_path(ws_id, &vault.id), &serde_json::to_value(vault).map_err(io_failed)?)
 }
 
-pub fn save_linked(ws_id: &str, vault: &LinkedVault) -> Result<()> {
-    let value = serde_json::to_value(vault).map_err(io_failed)?;
-    write_json_pretty(&linked_path(ws_id, &vault.id), &value).map_err(io_failed)
-}
-
 pub fn link(ws_id: &str, id: &str) -> Link {
     read_json(&link_path(ws_id, id)).and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default()
-}
-
-pub fn save_link(ws_id: &str, id: &str, link: &Link) -> Result<()> {
-    write_private(&link_path(ws_id, id), &serde_json::to_value(link).map_err(io_failed)?)
 }
 
 fn remove(path: PathBuf) -> Result<()> {
@@ -379,6 +278,7 @@ fn remove(path: PathBuf) -> Result<()> {
 }
 
 /// Removes the vault's files, of either kind: a linked vault's repository file is then a deletion to sync.
+/// Nothing that was kept in it can be read again afterwards.
 pub fn delete(ws_id: &str, id: &str) -> Result<()> {
     check_id(id)?;
     remove(local_path(ws_id, id))?;
@@ -393,7 +293,9 @@ fn io_failed(e: impl std::fmt::Display) -> EngineError {
 }
 
 impl VaultFile {
-    /// A new, empty vault and the key its passphrase gives.
+    /// A new, empty vault and the key its passphrase gives: only tests make one now, to stand for a vault an
+    /// older version left.
+    #[cfg(test)]
     pub fn create(id: String, name: &str, passphrase: &str, now: i64) -> Result<(Self, Key)> {
         let kdf = Kdf::new();
         let key = kdf.derive(passphrase)?;
@@ -425,6 +327,7 @@ impl VaultFile {
         self.secrets.iter().map(|s| s.name.as_str()).collect()
     }
 
+    #[cfg(test)]
     pub fn set_secret(&mut self, key: &Key, name: &str, value: &str) -> Result<()> {
         let sealed = seal(key, &aad(&self.id, &format!("secret/{name}")), value.as_bytes())?;
         match self.secrets.iter_mut().find(|s| s.name.eq_ignore_ascii_case(name)) {
@@ -449,42 +352,11 @@ impl VaultFile {
             .filter_map(|secret| self.read_secret(key, &secret.name).map(|value| (secret.name.clone(), value)))
             .collect()
     }
-
-    /// Re-seal everything under the key a new passphrase gives (with a fresh salt).
-    pub fn rekey(&mut self, old: &Key, new_passphrase: &str) -> Result<Key> {
-        let values = self.read_all(old);
-        if values.len() != self.secrets.len() {
-            return Err(EngineError::engine("Some secrets in this vault do not open with its key; not re-encrypting.")
-                .keyed("vault.rekey_unreadable", json!({})));
-        }
-        let kdf = Kdf::new();
-        let key = kdf.derive(new_passphrase)?;
-        self.kdf = kdf;
-        self.check = seal(&key, &aad(&self.id, "check"), CHECK_TEXT)?;
-        self.secrets.clear();
-        for (name, value) in values {
-            self.set_secret(&key, &name, &value)?;
-        }
-        Ok(key)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn names_must_work_as_references_and_environment_variables() {
-        for ok in ["api_keys", "_x", "A1", "STRIPE_KEY"] {
-            assert!(check_secret_name(ok).is_ok(), "{ok}");
-        }
-        for bad in ["", "a b", "1a", "a-b", "a.b", "a{b}", "ünï", &"x".repeat(65)] {
-            assert!(check_secret_name(bad).is_err(), "{bad}");
-        }
-        assert!(check_vault_name("random").is_err());
-        assert!(check_vault_name("Random").is_err());
-        assert!(check_vault_name("api_keys").is_ok());
-    }
 
     #[test]
     fn secrets_round_trip_and_stay_sealed_in_the_file() {
@@ -504,15 +376,5 @@ mod tests {
         vault.set_secret(&key, "A", "value-of-a").unwrap();
         vault.secrets[0].name = "B".into();
         assert!(vault.read_secret(&key, "B").is_none());
-    }
-
-    #[test]
-    fn rekeying_keeps_every_secret_and_drops_the_old_passphrase() {
-        let (mut vault, key) = VaultFile::create("v1".into(), "keys", "old passphrase", 0).unwrap();
-        vault.set_secret(&key, "A", "value-of-a").unwrap();
-        let new_key = vault.rekey(&key, "new passphrase").unwrap();
-        assert_eq!(vault.read_secret(&new_key, "A").unwrap().as_str(), "value-of-a");
-        assert!(vault.unlock("old passphrase").is_err());
-        assert!(vault.unlock("new passphrase").is_ok());
     }
 }

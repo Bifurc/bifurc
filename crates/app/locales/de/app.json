@@ -39,5 +39,5 @@
   "bootstrap.starting": "Bifurc-Engine wird gestartet…",
   "bootstrap.failed_title": "Die Engine konnte nicht gestartet werden",
   "bootstrap.retry": "Erneut versuchen",
-  "vault.moved_notice": "Tresore werden nicht mehr synchronisiert. {names} liegt jetzt nur noch auf diesem Gerät; was das bedeutet, steht unter Tresore."
+  "vault.removed_notice": "Tresore wurden aus Bifurc entfernt. {names} ist von einer älteren Version noch da: Exportiere, was darin liegt, unter Alte Tresore in der Seitenleiste."
 }

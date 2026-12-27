@@ -39,7 +39,7 @@ fn a_webhook_request_is_started_from_the_welcome_and_sent_with_its_signing_field
     let request = &sent[0]["request"];
     assert_eq!(request["url"], "https://app.test/hooks");
     assert_eq!(request["payload"], "{}");
-    for key in ["vault", "secretName", "signatureHeader", "headers"] {
+    for key in ["secretName", "signatureHeader", "headers"] {
         assert!(request.get(key).is_some(), "{key} goes to the engine");
     }
     for key in ["provider", "event"] {

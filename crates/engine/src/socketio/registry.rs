@@ -149,8 +149,7 @@ impl Entry {
     /// Append a message to the log, trim it to the ceiling and return the `socketio.message` event.
     fn push(&mut self, logged: Logged) -> Event {
         self.seq += 1;
-        // The log is what clients and files see; a secret that came back in a message is shown as its reference.
-        let data = crate::vault::redact_text(&self.workspace_id, Value::Array(logged.args.to_vec()).to_string());
+        let data = Value::Array(logged.args.to_vec()).to_string();
         let message = json!({
             "id": format!("{}-{}", self.connection_id, self.seq),
             "ts": now_ms(),

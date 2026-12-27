@@ -1,5 +1,6 @@
 //! JWT signing: [`mint`] is a pure function (key, claims, clock in; compact token out), so the `jwt.mint`
-//! command and later the `{{$jwt …}}` dynamic variable share it. The key is a vault secret and never logged.
+//! command and later the `{{$jwt …}}` dynamic variable share it. The key is an environment variable (`JWT_KEY`
+//! unless named) and never logged.
 //!
 //! Algorithms: HS256/384/512 (the key is the secret text), RS256 (RSA PEM, PKCS#8 or PKCS#1), ES256 (P-256
 //! PKCS#8 PEM). Without an explicit algorithm the key decides.
@@ -209,25 +210,21 @@ pub fn parse_duration(raw: &str) -> Result<Duration> {
         .ok_or_else(|| EngineError::bad_request(format!("exp is 30s, 5m, 1h, 2d or none, not \"{raw}\".")))
 }
 
-/// The secret that signs: the named one, else the vault's only one, else `JWT_KEY`.
-fn choose<'s>(secrets: &'s [(String, String)], vault: &str, wanted: Option<&str>) -> Result<&'s str> {
-    let names = || secrets.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ");
-    let found = match wanted {
-        Some(name) => secrets.iter().find(|(n, _)| n == name).ok_or_else(|| {
-            EngineError::not_found(format!("No secret \"{name}\" in vault \"{vault}\" (it has: {}).", names()))
-        })?,
-        None => match secrets {
-            [only] => only,
-            _ => secrets.iter().find(|(n, _)| n == "JWT_KEY").ok_or_else(|| {
-                EngineError::bad_request(format!(
-                    "Vault \"{vault}\" has {} secrets; pick one with secret (it has: {}).",
-                    secrets.len(),
-                    names()
-                ))
-            })?,
-        },
-    };
-    Ok(&found.1)
+/// The variable a key is read from when none is named.
+pub const DEFAULT_KEY_VARIABLE: &str = "JWT_KEY";
+
+/// Vaults were removed, and with them `vault=`: what to do instead.
+const NO_VAULTS: &str = "vaults were removed from Bifurc: put the key in an environment variable (bifurc env set \
+     <env> JWT_KEY=…) and name another one with secret=";
+
+/// The signing key: the environment variable `name` (default `JWT_KEY`) of the workspace's environment.
+fn key_from_environment(ws_id: &str, name: Option<&str>) -> std::result::Result<String, String> {
+    let name = name.filter(|n| !n.is_empty()).unwrap_or(DEFAULT_KEY_VARIABLE);
+    let env = crate::env::load_merged_environment(ws_id);
+    match env.as_ref().and_then(|env| crate::env::env_value(env, name)) {
+        Some(key) if !key.is_empty() => Ok(key.to_string()),
+        _ => Err(format!("no environment variable {name} holds a key (bifurc env set <env> {name}=…)")),
+    }
 }
 
 fn object_param(params: &Value, key: &str) -> Result<Map<String, Value>> {
@@ -329,35 +326,18 @@ pub fn resolve_placeholder(ws_id: &str, args: &str) -> std::result::Result<Strin
         None => Some(Duration::from_secs(15 * 60)),
     };
     let alg = alg.map(|a| a.parse::<Alg>()).transpose().map_err(|e| e.message)?;
-    let vault = match vault {
-        Some(name) => name,
-        None => {
-            let (mut open, sealed) = crate::vault::vaults_holding(ws_id, "JWT_KEY");
-            match (open.len(), sealed.is_empty()) {
-                (1, _) => open.remove(0),
-                (0, true) => return Err("no vault holds a JWT_KEY secret (name a vault with vault=)".into()),
-                (0, false) => {
-                    let name = &sealed[0];
-                    return Err(format!("vault \"{name}\" holds JWT_KEY but is sealed (bifurc vault unseal {name})"));
-                }
-                _ => {
-                    return Err(format!(
-                        "several unsealed vaults hold JWT_KEY ({}); pick one with vault=",
-                        open.join(", ")
-                    ));
-                }
-            }
-        }
-    };
-    let secrets = crate::vault::secrets_for_variable(ws_id, &vault)?;
-    let key = choose(&secrets, &vault, secret.as_deref()).map_err(|e| e.message)?;
+    if vault.is_some() {
+        return Err(NO_VAULTS.into());
+    }
+    let key = key_from_environment(ws_id, secret.as_deref())?;
+    let key = key.as_str();
     let now = (crate::utils::id::now_ms() / 1000) as u64;
     mint(key, alg, &header, &claims, exp, now).map(|minted| minted.token).map_err(|e| e.message)
 }
 
 /// `text` with its `{{$jwt …}}` placeholders replaced by fresh tokens. One that cannot be minted stays as written
 /// and adds `{{$jwt}}: reason` to `warnings` (and goes to stderr, without key or token). With `allowed`, only
-/// placeholders listed there are minted (see `vault::resolve_allowed`).
+/// placeholders listed there are minted (see [`expand_value_authored`]).
 pub fn expand(ws_id: &str, text: &str, allowed: Option<&[String]>, warnings: &mut Vec<String>) -> String {
     if ws_id.is_empty() || !text.contains("{{$jwt") {
         return text.to_string();
@@ -387,11 +367,42 @@ pub fn expand(ws_id: &str, text: &str, allowed: Option<&[String]>, warnings: &mu
     out
 }
 
+/// The `{{$jwt …}}` placeholders of `text` as an author wrote them (as its text reads once a JSON string is
+/// decoded: `\"` is `"`), without repeats. Only these are minted on the copy that is sent, so a placeholder that
+/// arrived from elsewhere (a response a script copied from, a client's request through a proxy) never is.
+pub fn authored_in(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for (range, _) in placeholders(text) {
+        let placeholder = text[range].replace("\\\"", "\"").replace("\\\\", "\\");
+        if !found.contains(&placeholder) {
+            found.push(placeholder);
+        }
+    }
+    found
+}
+
+/// [`expand`] with `allowed` over every string of a JSON value.
+pub fn expand_value_authored(ws_id: &str, value: &mut Value, allowed: &[String], warnings: &mut Vec<String>) {
+    match value {
+        Value::String(text) if text.contains("{{$jwt") => *text = expand(ws_id, text, Some(allowed), warnings),
+        Value::Array(items) => items.iter_mut().for_each(|item| expand_value_authored(ws_id, item, allowed, warnings)),
+        Value::Object(map) => map.values_mut().for_each(|item| expand_value_authored(ws_id, item, allowed, warnings)),
+        _ => {}
+    }
+}
+
 pub fn register(registry: &mut CommandRegistry) {
     // Default lifetime 15 minutes; `exp: "none"` leaves the claim out.
     registry.register("jwt.mint", |params, _| async move {
-        let vault = str_of(&params, "vault");
-        let secrets = crate::vault::secrets_by_name(str_of(&params, "workspaceId"), vault).await?;
+        if params.get("vault").is_some_and(|v| !v.is_null()) {
+            return Err(EngineError::bad_request(format!("{NO_VAULTS}.")).keyed("jwt.no_vaults", json!({})));
+        }
+        // `key`: the key itself (the command line's --key-stdin); else the environment variable `secret` names.
+        let key = match opt_str(&params, "key").filter(|k| !k.is_empty()) {
+            Some(key) => key.to_string(),
+            None => key_from_environment(str_of(&params, "workspaceId"), opt_str(&params, "secret"))
+                .map_err(|reason| EngineError::not_found(format!("{}{}.", reason[..1].to_uppercase(), &reason[1..])))?,
+        };
         let exp = match opt_str(&params, "exp") {
             Some("none") => None,
             Some(raw) => Some(parse_duration(raw)?),
@@ -399,9 +410,8 @@ pub fn register(registry: &mut CommandRegistry) {
         };
         let alg = opt_str(&params, "alg").map(str::parse).transpose()?;
         let (header, claims) = (object_param(&params, "header")?, object_param(&params, "claims")?);
-        let key = choose(&secrets, vault, opt_str(&params, "secret"))?;
         let now = (crate::utils::id::now_ms() / 1000) as u64;
-        let minted = mint(key, alg, &header, &claims, exp, now)?;
+        let minted = mint(&key, alg, &header, &claims, exp, now)?;
         Ok(json!({ "token": minted.token, "alg": minted.alg.as_str(), "header": minted.header, "claims": minted.claims }))
     });
 }

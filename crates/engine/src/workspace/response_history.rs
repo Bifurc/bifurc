@@ -94,8 +94,7 @@ pub fn entries(ws_id: &str, id: &str) -> Vec<Value> {
 /// convenience, so a failure to write it is not the send's failure.
 pub fn record(ws_id: &str, id: &str, capture: Capture) {
     let Some(path) = file_of(ws_id, id) else { return };
-    let mut entry = entry_of(capture);
-    crate::vault::redact_value(ws_id, &mut entry);
+    let entry = entry_of(capture);
     let mut all = entries(ws_id, id);
     all.insert(0, entry);
     all.truncate(KEEP);

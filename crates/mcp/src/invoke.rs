@@ -610,7 +610,7 @@ mod tests {
             ),
             (
                 "services",
-                with(json!({"verb": "define", "name": "api", "cmd": "npm run dev", "port": 3000, "cwd": ".", "vault": "dev", "env": {"A": "b"}, "log_file": "app.log", "mapping": "api"})),
+                with(json!({"verb": "define", "name": "api", "cmd": "npm run dev", "port": 3000, "cwd": ".", "env": {"A": "b"}, "log_file": "app.log", "mapping": "api"})),
             ),
             ("services", with(json!({"verb": "up", "all": true, "wait": true, "timeout": "30s"}))),
             ("logs", with(json!({"name": "api", "errors": true, "since": "2m", "grep": "x", "last": 20}))),
@@ -630,7 +630,7 @@ mod tests {
             ("webhooks", json!({"verb": "stop", "id": "stripe"})),
             (
                 "webhooks",
-                json!({"verb": "trigger", "id": "stripe", "vault": "hooks", "secret": "K", "patch": [".type=x"], "to": "http://localhost:3000"}),
+                json!({"verb": "trigger", "id": "stripe", "secret": "K", "patch": [".type=x"], "to": "http://localhost:3000"}),
             ),
             (
                 "webhooks",
@@ -642,7 +642,7 @@ mod tests {
             ("jwt", json!({"verb": "decode", "from_jar": "api.localhost"})),
             (
                 "jwt",
-                json!({"verb": "mint", "key_from_vault": "jwt_dev", "secret": "JWT_KEY", "claims": "{\"role\":\"admin\"}", "exp": "5m", "alg": "HS256", "header": "{\"kid\":\"dev\"}"}),
+                json!({"verb": "mint", "secret": "JWT_KEY", "claims": "{\"role\":\"admin\"}", "exp": "5m", "alg": "HS256", "header": "{\"kid\":\"dev\"}"}),
             ),
             ("approvals_list", with(json!({"all": true}))),
             ("policy_show", with(json!({}))),

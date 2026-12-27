@@ -20,7 +20,6 @@ use crate::{
     kernel::{CommandContext, CommandRegistry},
     protocol::{EngineError, Result},
     utils::json::{array_of, bool_of, opt_str, str_of},
-    vault::MIN_SECRET_LEN,
 };
 
 /// How far apart the nodes of a built flow are, left to right.
@@ -103,11 +102,9 @@ struct Named {
     new: bool,
 }
 
-/// The variables an import names, over those the environment already has. With a vault, secrets are named
-/// against the vault's secrets instead.
+/// The variables an import names, over those the environment already has.
 struct Variables {
     existing: BTreeMap<String, String>,
-    vault: Option<BTreeMap<String, String>>,
     named: Vec<Named>,
 }
 
@@ -122,24 +119,21 @@ impl Variables {
                     .collect()
             })
             .unwrap_or_default();
-        Self { existing, vault: None, named: Vec::new() }
+        Self { existing, named: Vec::new() }
     }
 
-    /// The variable that holds `value`: one already named for it, one of the environment (or, for a secret, the
-    /// vault) that holds it, or a new one called after `base`.
+    /// The variable that holds `value`: one already named for it, one of the environment that holds it, or a new
+    /// one called after `base`.
     fn name(&mut self, base: &str, value: &str, secret: bool, place: &str) -> String {
         if let Some(found) = self.named.iter_mut().find(|named| named.value == value) {
             found.places.push(place.to_string());
             found.secret |= secret;
             return found.name.clone();
         }
-        let pool = match &self.vault {
-            Some(vault) if secret => vault,
-            _ => &self.existing,
-        };
+        let pool = &self.existing;
         let held = pool.iter().find(|(_, held)| *held == value).map(|(name, _)| name.clone());
         let name = held.clone().unwrap_or_else(|| {
-            // A vault's secret names are at most 64 characters and match whatever their case.
+            // Names stay short, and match whatever their case.
             let base: String = variable_base(base).chars().take(56).collect();
             (1..)
                 .map(|n| if n == 1 { base.clone() } else { format!("{base}_{n}") })
@@ -420,42 +414,6 @@ fn prepare(entries: &[Value], variables: Variables, strip: bool, jar: bool, chai
     prepared
 }
 
-/// Each text of `value` with `from` replaced by `to`.
-fn replace_text(value: &mut Value, from: &str, to: &str) {
-    match value {
-        Value::String(text) if text.contains(from) => *text = text.replace(from, to),
-        Value::Object(map) => map.values_mut().for_each(|value| replace_text(value, from, to)),
-        Value::Array(items) => items.iter_mut().for_each(|item| replace_text(item, from, to)),
-        _ => {}
-    }
-}
-
-/// The secrets of an import into `vault`: each `{{name}}` becomes `{{vault.name}}`, and the values the vault does
-/// not hold yet are returned to be sealed into it. A secret the flow hands on from an earlier answer stays a plain
-/// variable that only the flow fills; one too short for a vault (it could not be kept out of logs) stays written
-/// in the requests, and is returned second.
-fn into_vault(prepared: &mut Prepared, vault: &str) -> (Vec<(String, String)>, Vec<String>) {
-    let (mut sealed, mut kept) = (Vec::new(), Vec::new());
-    for named in prepared.variables.named.iter().filter(|named| named.secret) {
-        if prepared.wires.iter().any(|wire| wire.variable == named.name) {
-            continue;
-        }
-        let to = if named.value.chars().count() < MIN_SECRET_LEN {
-            kept.push(named.name.clone());
-            named.value.clone()
-        } else {
-            if named.new {
-                sealed.push((named.name.clone(), named.value.clone()));
-            }
-            reference(&format!("{vault}.{}", named.name))
-        };
-        for request in &mut prepared.requests {
-            replace_text(request, &reference(&named.name), &to);
-        }
-    }
-    (sealed, kept)
-}
-
 /// A flow that sends the saved requests one after the other, in the order they were captured. A node expects
 /// the answer the capture saw: one that was outside 2xx and that the app went on from does not stop the run.
 /// Every node's error port goes to one display node, where a run that stopped shows why.
@@ -608,8 +566,8 @@ pub fn register(registry: &mut CommandRegistry) {
         Ok(json!({ "secrets": secrets_report(&prepared.variables), "cookies": cookies_report(&prepared.cookies) }))
     });
 
-    // Secrets go nowhere (`keep`), to the selected environment, or into an unsealed vault (`vaultId`). Variables,
-    // vault secrets and cookies are in place before the requests are saved, so the first send already has them.
+    // Secrets go nowhere (`keep`) or to the selected environment (`env`). Variables and cookies are in place
+    // before the requests are saved, so the first send already has them.
     registry.register("capture.import", |params, ctx| async move {
         let ws_id = str_of(&params, "workspaceId").to_string();
         let (entries, dropped) = match bool_of(&params, "keepAll", false) {
@@ -623,37 +581,22 @@ pub fn register(registry: &mut CommandRegistry) {
         }
         let flow = bool_of(&params, "flow", false) && entries.len() > 1;
         let destination = opt_str(&params, "secrets").unwrap_or("keep");
-        let mut variables = Variables::of_environment(&ws_id);
-        let vault = match (destination, opt_str(&params, "vaultId")) {
-            ("vault", Some(vault_id)) => {
-                let (vault_name, secrets) = crate::vault::read_unsealed(&ws_id, vault_id).await?;
-                variables.vault = Some(secrets.into_iter().collect());
-                Some((vault_id.to_string(), vault_name))
-            }
-            ("vault", None) => {
-                return Err(EngineError::bad_request("Name the vault the secrets go into.".to_string())
-                    .keyed("capture.name_vault", serde_json::json!({})));
-            }
-            _ => None,
-        };
-        let mut prepared =
+        if destination == "vault" {
+            return Err(EngineError::bad_request(
+                "Vaults were removed from Bifurc: put the secrets in the environment (env) or leave them in the requests.",
+            )
+            .keyed("capture.vault_removed", serde_json::json!({})));
+        }
+        let variables = Variables::of_environment(&ws_id);
+        let prepared =
             prepare(&entries, variables, destination != "keep", bool_of(&params, "cookiesToJar", false), flow);
         let name = opt_str(&params, "folderName").unwrap_or("Captured").to_string();
 
-        let (sealed, kept) = match &vault {
-            Some((vault_id, vault_name)) => {
-                let (sealed, kept) = into_vault(&mut prepared, vault_name);
-                let names: Vec<String> = sealed.iter().map(|(name, _)| name.clone()).collect();
-                crate::vault::add_secrets(&ws_id, vault_id, sealed).await?;
-                (names, kept)
-            }
-            None => (Vec::new(), Vec::new()),
-        };
         let set: Vec<(String, String)> = prepared
             .variables
             .named
             .iter()
-            .filter(|named| named.new && !(named.secret && vault.is_some()))
+            .filter(|named| named.new)
             .map(|named| (named.name.clone(), named.value.clone()))
             .collect();
         apply_variable_changes(&ws_id, &set, &[]);
@@ -690,8 +633,6 @@ pub fn register(registry: &mut CommandRegistry) {
             "requestIds": request_ids,
             "flowId": flow_id,
             "variables": set.iter().map(|(name, _)| name).collect::<Vec<_>>(),
-            "vaultSecrets": sealed,
-            "keptInRequests": kept,
             "cookies": prepared.cookies.iter().map(|(_, pairs)| pairs.len()).sum::<usize>(),
             "dropped": dropped,
         }))
@@ -710,7 +651,7 @@ mod tests {
     }
 
     fn none() -> Variables {
-        Variables { existing: BTreeMap::new(), vault: None, named: Vec::new() }
+        Variables { existing: BTreeMap::new(), named: Vec::new() }
     }
 
     fn login_then_orders() -> Vec<Value> {
@@ -770,7 +711,7 @@ mod tests {
     fn secrets_become_variables_and_cookies_leave_the_request() {
         let mut existing = BTreeMap::new();
         existing.insert("api_key".to_string(), "other".to_string());
-        let variables = Variables { existing, vault: None, named: Vec::new() };
+        let variables = Variables { existing, named: Vec::new() };
         let prepared = prepare(&login_then_orders(), variables, true, true, false);
 
         assert_eq!(prepared.requests[0]["body"], r#"{"username":"ann","password":"{{password}}"}"#);
@@ -828,29 +769,5 @@ mod tests {
         assert!(!parsed.node("request_2").unwrap().fail_on_status);
         let wired: Vec<&str> = parsed.wires_into("request_2").map(|wire| wire.input.as_str()).collect();
         assert_eq!(wired, ["var:user_id", "var:authorization"]);
-    }
-
-    #[test]
-    fn secrets_go_into_a_vault_unless_the_flow_hands_them_on_or_they_are_too_short() {
-        let vault = BTreeMap::from([
-            ("password".to_string(), "hunter22".to_string()),
-            ("Authorization".to_string(), "x".repeat(9)),
-        ]);
-        let variables = Variables { existing: BTreeMap::new(), vault: Some(vault), named: Vec::new() };
-        let mut prepared = prepare(&login_then_orders(), variables, true, true, false);
-        let (sealed, kept) = into_vault(&mut prepared, "shop");
-        // `password` is the vault's already with this value; `Authorization` is taken there for another.
-        assert_eq!(sealed, [("authorization_2".to_string(), "tok-123456789".to_string())]);
-        assert_eq!(kept, ["api_key"]);
-        assert_eq!(prepared.requests[0]["body"], r#"{"username":"ann","password":"{{shop.password}}"}"#);
-        assert_eq!(prepared.requests[1]["headers"]["Authorization"], "Bearer {{shop.authorization_2}}");
-        assert_eq!(prepared.requests[1]["url"], "https://shop.test/api/users/user-42/orders?api_key=k-77&page=2");
-
-        // In a flow the token comes from the login's answer, so the flow fills it and the vault is not asked.
-        let variables = Variables { existing: BTreeMap::new(), vault: Some(BTreeMap::new()), named: Vec::new() };
-        let mut prepared = prepare(&login_then_orders(), variables, true, true, true);
-        let (sealed, _) = into_vault(&mut prepared, "shop");
-        assert_eq!(sealed, [("password".to_string(), "hunter22".to_string())]);
-        assert_eq!(prepared.requests[1]["headers"]["Authorization"], "Bearer {{authorization}}");
     }
 }

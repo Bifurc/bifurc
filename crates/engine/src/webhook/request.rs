@@ -1,4 +1,4 @@
-//! The `webhook` request type: a saved payload that `webhook.send` signs with a vault secret and POSTs to a URL.
+//! The `webhook` request type: a saved payload that `webhook.send` signs with a secret from the environment and POSTs to a URL.
 //! `webhook.template` hands the editor a predefined payload, with the headers its sender uses.
 
 use std::time::Instant;
@@ -28,42 +28,35 @@ pub(super) fn unix_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
-/// The secret a webhook is signed with, from the unsealed vault `vault`: the one called `name`, else the only one
-/// the vault holds, else the one called `hint`. No vault, no signature.
+/// The secret a webhook is signed with: the environment variable `name`, else `hint` (a sample event's
+/// `STRIPE_WEBHOOK_SECRET`, say) when the environment has it. Nothing named and no hint set: no signature.
+/// Vaults were removed, so a `vault` (a request saved by an older version, or `--vault`) is refused with what to
+/// do instead rather than sent unsigned.
 pub(super) async fn secret(
     workspace_id: &str,
     vault: Option<&str>,
     name: Option<&str>,
     hint: Option<&str>,
 ) -> Result<Option<String>> {
-    let Some(vault) = vault else {
-        return match name {
-            Some(_) => Err(EngineError::bad_request("secret needs vault to read the secret from")),
-            None => Ok(None),
-        };
+    if let Some(vault) = vault {
+        return Err(EngineError::bad_request(format!(
+            "this webhook is signed with a secret of the vault \"{vault}\", and vaults were removed from Bifurc: put the \
+             secret in an environment variable and name it as the secret (--secret, or Secret name in the app)"
+        ))
+        .keyed("webhook.vault_removed", json!({ "vault": vault })));
+    }
+    let env = load_merged_environment(workspace_id);
+    let value = |key: &str| {
+        env.as_ref().and_then(|env| crate::env::env_value(env, key)).filter(|v| !v.is_empty()).map(str::to_string)
     };
-    let mut secrets = crate::vault::secrets_by_name(workspace_id, vault).await?;
-    let position = match (name, secrets.as_slice(), hint) {
-        (Some(name), _, _) => secrets.iter().position(|(key, _)| key == name),
-        (None, [_], _) => Some(0),
-        (None, _, Some(hint)) => secrets.iter().position(|(key, _)| key == hint),
-        (None, _, None) => None,
-    };
-    match (position, name) {
-        (Some(at), _) => Ok(Some(secrets.swap_remove(at).1)),
-        (None, Some(name)) => Err(EngineError::not_found(format!(
-            "no secret \"{name}\" in vault \"{vault}\" (pick another with --secret)"
-        ))),
-        (None, None) if secrets.is_empty() => {
-            Err(EngineError::not_found(format!("vault \"{vault}\" holds no secrets")))
-        }
-        (None, None) => {
-            let names: Vec<&str> = secrets.iter().map(|(key, _)| key.as_str()).collect();
-            Err(EngineError::bad_request(format!(
-                "vault \"{vault}\" holds several secrets; name one: {}",
-                names.join(", ")
-            )))
-        }
+    match (name, hint) {
+        (Some(name), _) => value(name).map(Some).ok_or_else(|| {
+            EngineError::not_found(format!(
+                "no environment variable {name} holds the signing secret (bifurc env set <env> {name}=…)"
+            ))
+        }),
+        (None, Some(hint)) => Ok(value(hint)),
+        (None, None) => Ok(None),
     }
 }
 
@@ -120,9 +113,7 @@ async fn send(params: Value, _: crate::kernel::CommandContext) -> Result<Value> 
             })
         });
         response_history::record_text(ws_id, &params, "POST", &url, &outcome);
-        let mut result = outcome?;
-        crate::vault::redact_value(ws_id, &mut result);
-        Ok(result)
+        outcome
     })
     .await
 }
@@ -166,7 +157,6 @@ mod tests {
     fn registry() -> Arc<CommandRegistry> {
         let mut registry = CommandRegistry::new();
         register(&mut registry);
-        crate::vault::register(&mut registry);
         Arc::new(registry)
     }
 
@@ -212,27 +202,18 @@ mod tests {
         head.split("\r\n").find_map(|line| line.strip_prefix(&format!("{name}: "))).unwrap()
     }
 
-    /// A workspace with an unsealed vault `hooks` holding `secrets`.
-    async fn vaulted(registry: &Arc<CommandRegistry>, secrets: &[(&str, &str)]) -> (ScratchRoot, Value) {
+    /// A workspace whose environment holds `secrets`.
+    fn with_secrets(secrets: &[(&str, &str)]) -> ScratchRoot {
         let root = scratch_data_root();
-        let made = call(
-            registry,
-            "vault.create",
-            json!({"workspaceId": root.ws_id, "name": "hooks", "passphrase": "correct horse battery"}),
-        )
-        .await
-        .unwrap();
-        for (name, value) in secrets {
-            let secret = json!({"workspaceId": root.ws_id, "id": made["id"], "name": name, "value": value});
-            call(registry, "vault.setSecret", secret).await.unwrap();
-        }
-        (root, made["id"].clone())
+        let set: Vec<(String, String)> = secrets.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        assert!(crate::env::apply_variable_changes(root.ws_id, &set, &[]));
+        root
     }
 
     #[tokio::test]
     async fn a_saved_webhook_is_signed_by_its_header_name_over_its_exact_body() {
         let registry = registry();
-        let (root, _) = vaulted(&registry, &[("ONLY_SECRET", "whsec_abc")]).await;
+        let root = with_secrets(&[("ONLY_SECRET", "whsec_abc")]);
         let (port, got) = catcher().await;
         let payload = "{\n  \"id\": \"evt_{{n}}\",   \"type\": \"x\"\n}";
         write_entity(
@@ -240,7 +221,7 @@ mod tests {
             KIND,
             "w1",
             &json!({ "id": "w1", "name": "w", "url": format!("http://127.0.0.1:{port}/in"), "payload": payload,
-                "headers": { "X-Extra": "1" }, "vault": "hooks", "signatureHeader": "Stripe-Signature" }),
+                "headers": { "X-Extra": "1" }, "secretName": "ONLY_SECRET", "signatureHeader": "Stripe-Signature" }),
             None,
         )
         .unwrap();
@@ -265,11 +246,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn another_header_gets_the_prefixed_hex_and_no_vault_means_no_signature() {
+    async fn another_header_gets_the_prefixed_hex_and_no_secret_means_no_signature() {
         let registry = registry();
-        let (root, _) = vaulted(&registry, &[("A_SECRET", "first-secret"), ("MY_SECRET", "mine-secret")]).await;
+        let root = with_secrets(&[("A_SECRET", "first-secret"), ("MY_SECRET", "mine-secret")]);
         let (port, got) = catcher().await;
-        let request = json!({ "url": format!("http://127.0.0.1:{port}/"), "payload": "{}", "vault": "hooks",
+        let request = json!({ "url": format!("http://127.0.0.1:{port}/"), "payload": "{}",
             "secretName": "MY_SECRET", "signatureHeader": "X-Hub-Signature-256", "headers": { "Content-Type": "text/plain" } });
         call(&registry, "webhook.send", json!({ "workspaceId": root.ws_id, "request": request })).await.unwrap();
         let (head, body) = got.await.unwrap();
@@ -287,28 +268,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_vault_without_a_secret_name_gives_its_only_secret_and_otherwise_asks() {
-        let registry = registry();
-        let (root, id) = vaulted(&registry, &[("A_SECRET", "first-secret"), ("B_SECRET", "second-secret")]).await;
+    async fn the_secret_is_an_environment_variable_and_a_vault_is_refused() {
+        let root = with_secrets(&[("A_SECRET", "first-secret"), ("STRIPE_WEBHOOK_SECRET", "whsec_x")]);
         let ws = root.ws_id;
-        let asked = secret(ws, Some("hooks"), None, None).await.unwrap_err();
-        assert_eq!(asked.code, ErrorCode::BadRequest);
-        assert!(asked.message.contains("A_SECRET") && asked.message.contains("B_SECRET"), "{}", asked.message);
-        assert_eq!(secret(ws, Some("hooks"), None, Some("B_SECRET")).await.unwrap().as_deref(), Some("second-secret"));
+        assert_eq!(secret(ws, None, Some("A_SECRET"), None).await.unwrap().as_deref(), Some("first-secret"));
         assert_eq!(
-            secret(ws, Some("hooks"), Some("A_SECRET"), Some("B_SECRET")).await.unwrap().as_deref(),
+            secret(ws, None, Some("A_SECRET"), Some("STRIPE_WEBHOOK_SECRET")).await.unwrap().as_deref(),
             Some("first-secret")
         );
+        assert_eq!(secret(ws, None, None, Some("STRIPE_WEBHOOK_SECRET")).await.unwrap().as_deref(), Some("whsec_x"));
+        assert_eq!(secret(ws, None, None, Some("GITHUB_WEBHOOK_SECRET")).await.unwrap(), None);
         assert_eq!(secret(ws, None, None, None).await.unwrap(), None);
-        assert_eq!(secret(ws, None, Some("A_SECRET"), None).await.unwrap_err().code, ErrorCode::BadRequest);
-        assert_eq!(secret(ws, Some("hooks"), Some("NOPE"), None).await.unwrap_err().code, ErrorCode::NotFound);
-        assert_eq!(secret(ws, Some("nope"), None, None).await.unwrap_err().code, ErrorCode::NotFound);
+        assert_eq!(secret(ws, None, Some("NOPE"), None).await.unwrap_err().code, ErrorCode::NotFound);
+        // A webhook an older version saved with a vault says what to do, rather than going out unsigned.
+        let refused = secret(ws, Some("hooks"), Some("A_SECRET"), None).await.unwrap_err();
+        assert!(refused.message.contains("vaults were removed"), "{}", refused.message);
         assert_eq!(secret_hint("stripe"), "STRIPE_WEBHOOK_SECRET");
-
-        call(&registry, "vault.deleteSecret", json!({"workspaceId": ws, "id": id, "name": "B_SECRET"})).await.unwrap();
-        assert_eq!(secret(ws, Some("hooks"), None, None).await.unwrap().as_deref(), Some("first-secret"));
-        call(&registry, "vault.seal", json!({"workspaceId": ws, "id": id})).await.unwrap();
-        assert_eq!(secret(ws, Some("hooks"), None, None).await.unwrap_err().code, ErrorCode::Forbidden);
     }
 
     #[tokio::test]
