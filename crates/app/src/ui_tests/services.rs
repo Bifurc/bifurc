@@ -242,13 +242,13 @@ fn a_mapping_is_part_of_the_definition_and_shows_in_the_row(cx: &mut gpui_kit::T
     assert!(ui.has("dev-mapping-web"));
     ui.click("dev-edit-web");
     ui.fake.forget_calls();
-    ui.answer_prompt(&["npm run dev", "", "", "", "", "site"]);
+    ui.answer_prompt(&["npm run dev", "", "", "", "site"]);
     assert_eq!(
         ui.fake.sent("devservice.define"),
         [json!({"workspaceId": "w1", "name": "web", "cmd": "npm run dev", "mapping": "site"})]
     );
     ui.click("dev-edit-web");
     ui.fake.forget_calls();
-    ui.answer_prompt(&["npm run dev", "", "", "", "", "no good"]);
+    ui.answer_prompt(&["npm run dev", "", "", "", "no good"]);
     assert!(ui.fake.sent("devservice.define").is_empty());
 }
