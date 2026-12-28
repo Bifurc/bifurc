@@ -30,7 +30,7 @@ sha2 = "0.11"
 hex = "0.4"
 # Exporting old vaults: Argon2id turns a passphrase into a key, AES-256-GCM opens each secret, `zeroize` wipes them.
 argon2 = "0.5"
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 zeroize = "1"
 # JWT signing (HMAC, RSA, ECDSA): the crypto provider rustls already uses, so no new package.
 ring = "0.17.14"
